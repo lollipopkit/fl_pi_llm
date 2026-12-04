@@ -21,6 +21,7 @@ void main(List<String> args) async {
           packageRoot: Directory.fromUri(input.packageRoot).path,
           isWindows: Platform.isWindows,
         ),
+        ...debugBuildCargoEnvironment(linkingEnabled: input.config.linkingEnabled),
         if (input.config.buildCodeAssets)
           ...reproducibleCEnvironment(
             environment: Platform.environment,
