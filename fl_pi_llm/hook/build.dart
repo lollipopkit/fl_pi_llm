@@ -34,5 +34,9 @@ void main(List<String> args) async {
         ...deploymentTargetEnvironment(input),
       },
     ).run(input: input, output: output);
+    // The build script compiles the bundle into the library; cargo's dep-info
+    // names only what rustc read, so without this a change to it alone would
+    // not run the hook again.
+    output.dependencies.add(input.packageRoot.resolve('rust/js/fl_pi_llm.js'));
   });
 }
