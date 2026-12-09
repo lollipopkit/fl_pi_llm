@@ -8,6 +8,7 @@ import 'package:fl_pi_llm_ui/src/skills/source.dart';
 import 'package:fl_pi_llm_ui/src/view/message.dart';
 import 'package:fl_pi_llm_ui/src/view/section_list.dart';
 import 'package:fl_pi_llm_ui/src/view/settings/provider.dart';
+import 'package:fl_pi_llm_ui/src/view/started.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// The skills: installing one from where `npx skills add` would, and the
@@ -171,7 +172,9 @@ class _SkillsPageState extends State<SkillsPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LlmStarted(child: Builder(builder: _build));
+
+  Widget _build(BuildContext context) {
     return ListenableBuilder(
       listenable: Skills.changes,
       builder: (context, _) {

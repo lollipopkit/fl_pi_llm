@@ -53,3 +53,4 @@ export 'src/view/settings/providers.dart';
 export 'src/view/settings/redact.dart';
 export 'src/view/settings/skills.dart';
 export 'src/view/settings/tools.dart';
+export 'src/view/started.dart';

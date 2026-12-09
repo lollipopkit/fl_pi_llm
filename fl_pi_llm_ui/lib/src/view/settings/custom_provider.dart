@@ -119,7 +119,7 @@ class _CustomProviderPageState extends State<CustomProviderPage> {
     _listing.value = true;
     try {
       final key = _key.text.trim();
-      final models = await Llm.rt.listModels(
+      final models = await (await Llm.runtime()).listModels(
         LlmCustomProvider(
           id: _id,
           name: _id,

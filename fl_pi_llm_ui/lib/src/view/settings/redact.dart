@@ -60,12 +60,12 @@ class _RedactPageState extends State<RedactPage> {
   }
 
   Future<void> _load() async {
-    // The rules come from the engine, which is not there when the runtime
-    // failed to start — and that is exactly when a person opens this page,
-    // to see what is set. The list is what is missing then, not the settings.
+    // The rules come from the library, which may fail to load — and that is
+    // exactly when a person opens this page, to see what is set. The list is
+    // what is missing then, not the settings.
     List<Map<String, Object?>> rules;
     try {
-      rules = await Llm.rt.redactionRules();
+      rules = await Llm.redactionRules();
     } catch (e, s) {
       Loggers.app.warning('Reading the redaction rules', e, s);
       rules = const [];

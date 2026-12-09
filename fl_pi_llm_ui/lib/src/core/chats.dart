@@ -311,11 +311,12 @@ abstract final class Chats {
     return chat;
   }
 
-  static Future<LlmSession> _openSession(String id) {
+  static Future<LlmSession> _openSession(String id) async {
+    final rt = await Llm.runtime();
     final meta = LlmStores.chat.fetch(id);
     final model = meta?.model ?? Llm.defaultModel;
     if (model == null) throw const LlmException('No model: add a provider key first');
-    return Llm.rt.openSession(
+    return rt.openSession(
       id: id,
       model: model,
       systemPrompt: systemPromptFor(meta),
@@ -334,7 +335,7 @@ abstract final class Chats {
     int? after;
     String? tip;
     do {
-      final page = await Llm.rt.exportSession(id, after: after);
+      final page = await (await Llm.runtime()).exportSession(id, after: after);
       entries.addAll(page.entries);
       tip = page.tip;
       after = page.next;
@@ -344,12 +345,12 @@ abstract final class Chats {
 
   /// The entries of chat [id] after the one numbered [after], as `(id, uid)`
   /// ([FlPiLlm.sessionUids]): what an operation-log sync records.
-  static Future<List<({int id, String uid})>> entryUids(String id, {int? after}) =>
-      Llm.rt.sessionUids(id, after: after);
+  static Future<List<({int id, String uid})>> entryUids(String id, {int? after}) async =>
+      (await Llm.runtime()).sessionUids(id, after: after);
 
   /// The entries of chat [id] among [uids], as [exportChat] holds them.
-  static Future<List<Map<String, Object?>>> entries(String id, List<String> uids) =>
-      Llm.rt.sessionEntries(id, uids);
+  static Future<List<Map<String, Object?>>> entries(String id, List<String> uids) async =>
+      (await Llm.runtime()).sessionEntries(id, uids);
 
   /// About how much of a chat one import request carries: the engine's heap
   /// is bounded.
@@ -366,7 +367,7 @@ abstract final class Chats {
     var page = <Map<String, Object?>>[];
     var chars = 0;
     Future<void> send({required bool last}) async {
-      final r = await Llm.rt.importSession(id, page, tip: last ? tip : null);
+      final r = await (await Llm.runtime()).importSession(id, page, tip: last ? tip : null);
       if (r.orphans.isNotEmpty) Loggers.app.warning('Sync $id: ${r.orphans.length} entries without their parent');
       added += r.added;
       orphans.addAll(r.orphans);
@@ -771,15 +772,19 @@ abstract final class Chats {
     if (meta != null) LlmStores.chat.put(meta.copyWith(restore: true, updatedAt: DateTime.now()));
   }
 
+  /// Deletes chat [id] and its session. Its metadata goes only after the
+  /// session: a runtime that does not start throws, and the chat stays listed
+  /// rather than leaving its session file behind.
   static Future<void> deleteForever(String id) async {
     await close(id);
-    LlmStores.chat.delete(id);
+    final rt = await Llm.runtime();
     try {
-      await Llm.rt.deleteSession(id);
+      await rt.deleteSession(id);
     } catch (e, s) {
       // A chat that never sent anything has no session.
       Loggers.app.fine('Delete session $id: $e', null, s);
     }
+    LlmStores.chat.delete(id);
   }
 
   /// Deletes what has been in the trash longer than the setting allows.
@@ -915,7 +920,7 @@ abstract final class Chats {
     if (model == null) return;
     try {
       final reply = chat.entries.value.lastWhereOrNull((e) => e.message?.role == 'assistant')?.message?.text ?? '';
-      final m = await Llm.rt.complete(
+      final m = await (await Llm.runtime()).complete(
         model: model,
         systemPrompt: _titlePrompt,
         messages: [

@@ -1,5 +1,6 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm/fl_pi_llm.dart';
+import 'package:fl_pi_llm_ui/src/view/started.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fl_pi_llm_ui/src/core/chats.dart';
 import 'package:fl_pi_llm_ui/src/core/conduit.dart';
@@ -81,7 +82,9 @@ class _ProvidersPageState extends State<ProvidersPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LlmStarted(child: Builder(builder: _build));
+
+  Widget _build(BuildContext context) {
     return ListenableBuilder(
       listenable: Listenable.merge([Llm.providers, Llm.configured, Llm.modelErrors, ConduitProvider.error, ?ConduitProvider.user]),
       builder: (context, _) {

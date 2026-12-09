@@ -8,6 +8,7 @@ import 'package:fl_pi_llm_ui/src/tools/tool.dart';
 import 'package:fl_pi_llm_ui/src/view/section_list.dart';
 import 'package:fl_pi_llm_ui/src/view/settings/mcp_server.dart';
 import 'package:fl_pi_llm_ui/src/view/settings/memory.dart';
+import 'package:fl_pi_llm_ui/src/view/started.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Tools: the switch, the built-in ones, and the MCP servers.
@@ -26,7 +27,9 @@ class ToolsPage extends StatelessWidget {
   };
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LlmStarted(child: Builder(builder: _build));
+
+  Widget _build(BuildContext context) {
     return SectionList(
       children: [
         SettingsGroup(

@@ -18,16 +18,74 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path_provider/path_provider.dart';
 
 /// The app's one fl_pi_llm runtime, and what it knows about providers.
+///
+/// [init] configures it; the runtime starts at the first [runtime] call — the
+/// Agent's UI or a chat — so an app that is not using the Agent holds no
+/// JavaScript engine, catalog or native threads for it.
 abstract final class Llm {
   static FlPiLlm? _rt;
+  static Future<FlPiLlm>? _starting;
+  static ({String? directory, Uint8List? key, ExternalLibrary? externalLibrary})? _config;
+  static final _onStart = <FutureOr<void> Function(FlPiLlm rt)>[];
 
-  /// Whether [init] has started the runtime.
+  /// Providers or keys changed with no runtime to apply them to: one
+  /// starting applies them again before it is handed out.
+  static var _stale = false;
+
+  /// Whether the runtime is running, with the custom providers applied.
   static bool get started => _rt != null;
+
+  /// [started], to listen to.
+  static final running = false.vn;
+
+  /// The runtime, started by the first call after [init]. A start that fails
+  /// throws, and the next call tries again.
+  static Future<FlPiLlm> runtime() {
+    if (_rt case final rt?) return Future.value(rt);
+    return _starting ??= _start().whenComplete(() => _starting = null);
+  }
+
+  /// Stops the runtime, after the chats are closed: the next [runtime] call
+  /// starts another.
+  @visibleForTesting
+  static Future<void> dispose() async {
+    try {
+      await _starting;
+    } catch (_) {}
+    await Future.wait([..._hooks]);
+    final rt = _rt;
+    _rt = null;
+    running.value = false;
+    await rt?.dispose();
+  }
+
+  /// Runs [f] once the runtime has started, at once if it has: what only a
+  /// running runtime needs, such as connecting the MCP servers.
+  static void onStart(FutureOr<void> Function(FlPiLlm rt) f) {
+    _onStart.add(f);
+    if (_rt case final rt?) _runHook(f, rt);
+  }
+
+  static final _hooks = <Future<void>>{};
+
+  static void _runHook(FutureOr<void> Function(FlPiLlm rt) f, FlPiLlm rt) {
+    late final Future<void> run;
+    run = Future.sync(() => f(rt))
+        .catchError((Object e, StackTrace s) => Loggers.app.warning('After the Agent runtime started', e, s))
+        .whenComplete(() => _hooks.remove(run));
+    _hooks.add(run);
+  }
+
+  static String? _redact;
 
   /// What to keep out of what is sent to a model from now on, as
   /// `fl_pi_llm::redact::Settings` JSON, null sending everything. Applied to
-  /// the running engine, which leaves out a rule [redactError] refuses.
-  static void setRedact(String? redact) => _rt?.setRedact(_handling(redact));
+  /// the running engine, which leaves out a rule [redactError] refuses, or
+  /// to the one started later.
+  static void setRedact(String? redact) {
+    _redact = redact;
+    _rt?.setRedact(_handling(redact));
+  }
 
   /// Why [redact] would be refused — a rule that does not compile — or null.
   /// Needs no running runtime.
@@ -38,8 +96,13 @@ abstract final class Llm {
     } catch (e) {
       return '$e';
     }
-    return FlPiLlm.redactError(handled);
+    return FlPiLlm.redactError(handled, externalLibrary: _config?.externalLibrary);
   }
+
+  /// The built-in redaction rules — see [FlPiLlm.redactionRules]. Needs no
+  /// running runtime.
+  static Future<List<Map<String, Object?>>> redactionRules() =>
+      FlPiLlm.redactionRules(externalLibrary: _config?.externalLibrary);
 
   /// [redact] with this package's own handles added.
   ///
@@ -54,11 +117,6 @@ abstract final class Llm {
     return jsonEncode({...settings, 'handles': handles.toList()});
   }
 
-  static FlPiLlm get rt {
-    final rt = _rt;
-    if (rt == null) throw StateError('Llm.init() has not completed');
-    return rt;
-  }
 
   /// Every provider and its models, as last read.
   static final providers = <LlmProviderInfo>[].vn;
@@ -81,15 +139,20 @@ abstract final class Llm {
   /// The provider the environment describes (`OPENAI_BASE_URL`), if it does.
   static LlmCustomProvider? get system => SystemProvider.of(_environment());
 
-  /// After the stores: sessions from before pi-durable are moved out of the
-  /// encrypted database into [directory] — by default `agent/` in the app's
-  /// support directory, a SQLite file per chat, encrypted with [ChatKey].
+  /// After the stores: configures the runtime [runtime] starts. Sessions
+  /// from before pi-durable are moved out of the encrypted database into
+  /// [directory] — by default `agent/` in the app's support directory, a
+  /// SQLite file per chat, encrypted with [ChatKey] — once it has.
   ///
   /// [directory], [key], [credentials] and [externalLibrary] are for tests,
   /// which have neither a keychain nor an app bundle.
   ///
   /// [environment] replaces the process's, where [FlPiLlm] reads a provider's
   /// key when none is stored.
+  ///
+  /// [redact] is what the host wants kept out of what is sent to a model, as
+  /// `fl_pi_llm::redact::Settings` JSON — see [setRedact]. The embedder
+  /// decides: this package runs in more than one app.
   static Future<void> init({
     String? directory,
     Uint8List? key,
@@ -105,16 +168,24 @@ abstract final class Llm {
     }
     if (environment != null) _environment = environment;
     _all = SystemCredentials(_credentials, () => _environment());
-    final started = _rt == null;
-    final dir = directory ?? '${(await getApplicationSupportDirectory()).path}/agent';
-    _rt ??= await FlPiLlm.start(
+    _redact = redact;
+    _config = (directory: directory, key: key, externalLibrary: externalLibrary);
+    // TODO: remove with LlmStore.splitLegacyProviders.
+    LlmStores.llm.splitLegacyProviders(StoreCredentials.adopt);
+    _followStores();
+  }
+
+  static Future<FlPiLlm> _start() async {
+    final config = _config ?? (throw StateError('Llm.init() has not completed'));
+    // What the stores hold from here on is read below.
+    _stale = false;
+    final redact = _redact;
+    final dir = config.directory ?? '${(await getApplicationSupportDirectory()).path}/agent';
+    final rt = await FlPiLlm.start(
       directory: dir,
-      key: key ?? await ChatKey.read(encryptedChats: await encryptedChats(dir)),
+      key: config.key ?? await ChatKey.read(encryptedChats: await encryptedChats(dir)),
       credentials: _all,
-      externalLibrary: externalLibrary,
-      // What the host wants kept out of what is sent to a model, as
-      // `fl_pi_llm::redact::Settings` JSON. The embedder decides: this
-      // package runs in more than one app.
+      externalLibrary: config.externalLibrary,
       redact: _handling(redact),
       environment: () => SystemProvider.forBuiltins(_environment()),
       logger: (level, msg) => switch (level) {
@@ -123,20 +194,28 @@ abstract final class Llm {
         _ => Loggers.app.fine('[llm] $msg'),
       },
     );
-    // TODO: remove with SqliteLegacySessions. Before any chat opens; then
-    // in the background, a chat opened meanwhile moved first and waited for.
-    if (started) rt.legacySessions = const SqliteLegacySessions();
-    // TODO: remove with LlmStore.splitLegacyProviders.
-    LlmStores.llm.splitLegacyProviders(StoreCredentials.adopt);
-    await applyCustomProviders();
-    _followStores();
-    if (started) {
-      unawaited(rt.migrateLegacy().then((failed) {
-        for (final MapEntry(:key, :value) in failed.entries) {
-          Loggers.app.warning('Move chat $key out of the old store: $value');
-        }
-      }, onError: (Object e, StackTrace s) => Loggers.app.warning('Move chats out of the old store', e, s)));
+    try {
+      // TODO: remove with SqliteLegacySessions. Before any chat opens; then
+      // in the background, a chat opened meanwhile moved first and waited for.
+      rt.legacySessions = const SqliteLegacySessions();
+      do {
+        _stale = false;
+        await _applyCustomProviders(rt);
+      } while (_stale);
+    } catch (_) {
+      await rt.dispose();
+      rethrow;
     }
+    // Set once the custom providers are in: a chat opened earlier would not
+    // find its model.
+    _rt = rt;
+    running.value = true;
+    if (_redact != redact) rt.setRedact(_handling(_redact));
+    unawaited(rt.migrateLegacy().then((failed) {
+      for (final MapEntry(:key, :value) in failed.entries) {
+        Loggers.app.warning('Move chat $key out of the old store: $value');
+      }
+    }, onError: (Object e, StackTrace s) => Loggers.app.warning('Move chats out of the old store', e, s)));
     // Once a day at most, in the background: marks the skills whose source
     // changed, and installs nothing.
     unawaited(Skills.check().then<void>((_) {}, onError: (Object e, StackTrace s) => Loggers.app.warning('Check skills', e, s)));
@@ -145,6 +224,10 @@ abstract final class Llm {
       Loggers.app.warning('Refresh models', e, s);
       return const <String, String>{};
     }));
+    for (final f in [..._onStart]) {
+      _runHook(f, rt);
+    }
+    return rt;
   }
 
   /// Whether a chat under [dir] may be encrypted already: one whose file
@@ -185,17 +268,18 @@ abstract final class Llm {
       }
       _storesEdited?.cancel();
       _storesEdited = Timer(const Duration(milliseconds: 500), () async {
-        if (_rt == null) return;
         final providers = _providersChanged;
         final keys = _keysChanged.toList();
         _providersChanged = false;
         _keysChanged.clear();
+        // A list another device sent as builds before kept it.
+        if (providers) LlmStores.llm.splitLegacyProviders(StoreCredentials.adopt);
+        if (_rt == null) {
+          _stale = true;
+          return;
+        }
         try {
-          if (providers) {
-            // A list another device sent as builds before kept it.
-            LlmStores.llm.splitLegacyProviders(StoreCredentials.adopt);
-            await applyCustomProviders();
-          }
+          if (providers) await applyCustomProviders();
           await refresh(only: providers ? null : keys);
         } catch (e, s) {
           Loggers.app.warning('Providers edited elsewhere', e, s);
@@ -215,23 +299,42 @@ abstract final class Llm {
 
   /// Hands the stored custom providers to the runtime, with the system's
   /// and Conduit's.
+  /// Before the runtime has started, the one starting applies them.
   static Future<void> applyCustomProviders() async {
-    if (_rt == null) return;
+    if (_rt case final rt?) {
+      await _applyCustomProviders(rt);
+    } else {
+      _stale = true;
+    }
+  }
+
+  /// [applyCustomProviders], and their models listed again: what a change to
+  /// them made outside the stores needs.
+  static Future<void> providersChanged() async {
+    await applyCustomProviders();
+    // Every custom provider is registered again with only its fixed models:
+    // their listings come back on a refresh, as for any edit.
+    if (started) await refresh();
+  }
+
+  static Future<void> _applyCustomProviders(FlPiLlm rt) async {
     try {
       await rt.setCustomProviders([...LlmStores.llm.customProviders, ?system, ?ConduitProvider.provider]);
     } catch (e, s) {
       Loggers.app.warning('Apply custom providers', e, s);
     }
-    await reload();
+    await _reload(rt);
   }
 
   /// Rereads the catalog and which providers have a key.
-  static Future<void> reload() async {
+  static Future<void> reload() async => _reload(await runtime());
+
+  static Future<void> _reload(FlPiLlm rt) async {
     providers.value = await rt.providers();
-    await _reloadAuth();
+    await _reloadAuth(rt);
   }
 
-  static Future<void> _reloadAuth() async {
+  static Future<void> _reloadAuth(FlPiLlm rt) async {
     final stored = (await _all.list()).toSet();
     var sources = const <String, String>{};
     try {
@@ -254,6 +357,7 @@ abstract final class Llm {
 
   /// Lists the models of dynamic providers again. Returns the errors.
   static Future<Map<String, String>> refresh({List<String>? only, bool force = false}) async {
+    final rt = await runtime();
     final errors = await rt.refreshModels(providers: only, force: force);
     for (final MapEntry(:key, :value) in errors.entries) {
       Loggers.app.info('Models of $key: $value');
@@ -263,13 +367,13 @@ abstract final class Llm {
         if (only != null && !only.contains(e.key)) e.key: e.value,
       ...errors,
     };
-    await reload();
+    await _reload(rt);
     return errors;
   }
 
   /// Ids of chats whose session mentions [needle].
   static Future<Set<String>> sessionsContaining(String needle) async =>
-      (await rt.searchSessions(needle)).toSet();
+      (await (await runtime()).searchSessions(needle)).toSet();
 
   static LlmModelInfo? info(LlmModelRef? ref) {
     if (ref == null) return null;
@@ -327,6 +431,10 @@ abstract final class Llm {
     } else {
       await _credentials.write(providerId, credential);
     }
-    await _reloadAuth();
+    if (_rt case final rt?) {
+      await _reloadAuth(rt);
+    } else {
+      _stale = true;
+    }
   }
 }

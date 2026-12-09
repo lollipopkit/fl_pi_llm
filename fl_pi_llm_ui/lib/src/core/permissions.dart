@@ -51,7 +51,7 @@ abstract final class LlmApprovals {
     if (model == null || chat == null) return null;
     try {
       final input = LlmPermissionRules.judgeInput([for (final e in chat.entries.value) e.json], subject, claimed: claimed);
-      final reply = await Llm.rt
+      final reply = await (await Llm.runtime())
           .complete(
             model: model,
             messages: [
