@@ -41,9 +41,20 @@ final class FlPiLlm {
   static Future<void>? _libInit;
 
   /// Loads the native library: what [start] does first, and all that
-  /// [LlmMemory] needs. Only the first call's [externalLibrary] counts.
-  static Future<void> loadLibrary({ExternalLibrary? externalLibrary}) =>
-      _libInit ??= RustLib.init(externalLibrary: externalLibrary);
+  /// [LlmMemory] needs. Only the first call's [externalLibrary] counts, until
+  /// one fails: the next call tries again.
+  static Future<void> loadLibrary({ExternalLibrary? externalLibrary}) {
+    final init = _libInit ??= RustLib.init(externalLibrary: externalLibrary);
+    return init.catchError((Object e, StackTrace s) {
+      if (identical(_libInit, init)) {
+        _libInit = null;
+        // Set before the Rust initializers run: a retry would only hear
+        // "initialize twice" in place of what failed.
+        if (RustLib.instance.initialized) RustLib.dispose();
+      }
+      Error.throwWithStackTrace(e, s);
+    });
+  }
 
   /// Starts a runtime keeping its sessions under [directory], created when
   /// it does not exist. A session is queried there, never loaded whole, so
@@ -149,9 +160,9 @@ final class FlPiLlm {
   ///
   /// Needs no running runtime, only the library: [start] loads it, and so
   /// does this.
-  static Future<String?> redactError(String redact) async {
+  static Future<String?> redactError(String redact, {ExternalLibrary? externalLibrary}) async {
     try {
-      await loadLibrary();
+      await loadLibrary(externalLibrary: externalLibrary);
       checkRedact(redact: redact);
       return null;
     } catch (e) {
@@ -173,11 +184,14 @@ final class FlPiLlm {
   /// page lists, and what a `Settings`'s `off` names to switch one off.
   ///
   /// Read from Rust rather than repeated here, so a page cannot list a rule
-  /// the engine does not run.
-  Future<List<Map<String, Object?>>> redactionRules() async => [
-    for (final r in jsonDecode(await builtinRedactions()) as List)
-      (r as Map).cast<String, Object?>(),
-  ];
+  /// the engine does not run. Needs no running runtime, as [redactError].
+  static Future<List<Map<String, Object?>>> redactionRules({ExternalLibrary? externalLibrary}) async {
+    await loadLibrary(externalLibrary: externalLibrary);
+    return [
+      for (final r in jsonDecode(await builtinRedactions()) as List)
+        (r as Map).cast<String, Object?>(),
+    ];
+  }
 
   /// Versions of what is running, and the APIs it can speak.
   Future<Map<String, Object?>> info() async =>
