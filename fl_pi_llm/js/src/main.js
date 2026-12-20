@@ -50,7 +50,7 @@ const BG = BACKGROUND_CONTEXT;
 const hostCall = async (name, payload) => JSON.parse(await host.call(name, JSON.stringify(payload)));
 const emit = (payload) => host.emit(JSON.stringify(payload));
 
-const PI_VERSION = '1.6.0';
+const PI_VERSION = '1.10.0';
 
 // ---------------------------------------------------------------------------
 // Storage
