@@ -40,7 +40,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: rustup toolchain install --profile minimal -c clippy --no-self-update
+      - run: |
+          rustup toolchain install --profile minimal --no-self-update
+          rustup component add clippy
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       # The Rust host (`host`, `reqwest`), without the Dart bridge.
@@ -60,6 +62,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Install unzip
+        if: runner.os == 'Windows'
+        shell: bash
+        run: command -v unzip >/dev/null || choco install unzip --no-progress -y
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: stable
