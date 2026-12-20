@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: rustup show active-toolchain || rustup toolchain install
+      - run: rustup toolchain install --profile minimal -c clippy --no-self-update
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       # The Rust host (`host`, `reqwest`), without the Dart bridge.
@@ -64,7 +64,7 @@ jobs:
         with:
           channel: stable
           flutter-version: 3.50.1
-      - run: rustup show active-toolchain || rustup toolchain install
+      - run: rustup toolchain install --profile minimal --no-self-update
         working-directory: fl_pi_llm/rust
       - run: dart pub get
       - run: dart analyze --fatal-infos
@@ -91,7 +91,7 @@ jobs:
       - run: flutter analyze --fatal-infos
       # The memory, skills and MCP tests call the library `cargo build` leaves
       # in `fl_pi_llm/rust/target/debug`.
-      - run: rustup show active-toolchain || rustup toolchain install
+      - run: rustup toolchain install --profile minimal --no-self-update
         working-directory: fl_pi_llm/rust
       - run: cargo build
         working-directory: fl_pi_llm/rust

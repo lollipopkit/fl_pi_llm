@@ -16,27 +16,31 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## @earendil-works/chord@1.6.0
+## @earendil-works/chord@1.10.0
 
 License: MIT
 
-## @earendil-works/pi-ai@1.6.0
+## @earendil-works/pi-ai@1.10.0
 
 License: MIT
 
-## @earendil-works/pi-durable@1.6.0
+## @earendil-works/pi-codemode@1.10.0
 
 License: MIT
 
-## @earendil-works/pi-schema@1.6.0
+## @earendil-works/pi-durable@1.10.0
 
 License: MIT
 
-## @earendil-works/pi-telemetry@1.6.0
+## @earendil-works/pi-schema@1.10.0
 
 License: MIT
 
-## @google/genai@2.32.0
+## @earendil-works/pi-telemetry@1.10.0
+
+License: MIT
+
+## @google/genai@3.6.1
 
 License: Apache-2.0
 
@@ -272,7 +276,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## core-js@3.51.0
+## core-js@3.52.0
 
 License: MIT
 

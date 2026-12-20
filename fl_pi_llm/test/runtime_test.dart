@@ -294,7 +294,7 @@ void main() {
 
   test('info', () async {
     final info = await llm.info();
-    expect(info['piDurable'], '1.6.0');
+    expect(info['piDurable'], '1.10.0');
     expect(info['apis'], contains('anthropic-messages'));
   });
 
