@@ -652,7 +652,7 @@ fn query<'js>(ctx: &Ctx<'js>, conn: &rusqlite::Connection, sql: &str, params: Ve
         let n = stmt.execute(rusqlite::params_from_iter(params))?;
         return Ok(Value::new_number(ctx.clone(), n as f64));
     }
-    let names: Vec<String> = stmt.column_names().into_iter().map(String::from).collect();
+    let names: Vec<String> = stmt.column_names().map(String::from).collect();
     let mut rows = stmt.query(rusqlite::params_from_iter(params))?;
     let out = Array::new(ctx.clone())?;
     let mut n = 0;
