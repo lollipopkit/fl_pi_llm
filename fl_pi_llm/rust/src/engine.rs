@@ -179,12 +179,12 @@ fn run(rx: Receiver<Inbound>, sink: Sink, storage: Option<Storage>, redact: Opti
         load_bundle(&ctx).map_err(|e| js_error(&ctx, e))
     })?;
     // The module body has run; anything it queued runs now, before requests.
-    drain_jobs(&rt, &sink);
+    drain_jobs(&ctx, &sink);
 
     loop {
-        drain_jobs(&rt, &sink);
+        drain_jobs(&ctx, &sink);
         let wait = fire_timers(&ctx, &state, &sink);
-        drain_jobs(&rt, &sink);
+        drain_jobs(&ctx, &sink);
 
         let msg = match wait {
             Some(d) => match rx.recv_timeout(d) {
@@ -236,17 +236,19 @@ fn load_bundle(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
     promise.finish::<()>()
 }
 
-fn drain_jobs(rt: &Runtime, sink: &Sink) {
-    loop {
-        match rt.execute_pending_job() {
-            Ok(true) => continue,
-            Ok(false) => break,
+fn drain_jobs(ctx: &Context, sink: &Sink) {
+    ctx.with(|ctx| loop {
+        match ctx.drain_jobs() {
+            Ok(()) => break,
             Err(e) => {
-                let message = e.0.with(|ctx| js_error(&ctx, rquickjs::Error::Exception));
+                let message = match e.into_value(&ctx) {
+                    Ok(v) => describe(&ctx, v),
+                    Err(err) => err.to_string(),
+                };
                 sink(Outbound::Log { level: "error".into(), message: format!("Unhandled job error: {message}") });
             }
         }
-    }
+    });
 }
 
 /// Runs every timer that is due, and says how long until the next one.
