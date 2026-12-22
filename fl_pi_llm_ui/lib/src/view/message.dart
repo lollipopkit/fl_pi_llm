@@ -277,7 +277,7 @@ class _UserMessageState extends State<_UserMessage> {
             if (editing != null && chat != null || m.text.isNotEmpty)
               // The bubble grows into the field and back: the two cross-fade
               // while the size follows.
-              AnimatedSize(
+              AnimatedSizeX(
                 duration: duration,
                 curve: Curves.easeOutCubic,
                 alignment: Alignment.topRight,
