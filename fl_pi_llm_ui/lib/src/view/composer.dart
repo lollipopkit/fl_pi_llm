@@ -85,7 +85,8 @@ class _ComposerState extends State<Composer> {
     // A chat's composer leaves it to the new chat's, which is on its way —
     // and another place's new-chat composer to that place's.
     if (d == null || widget.chatId != null || Composer.draftScope != widget.scope) return;
-    _draft.text.text = d;
+    // Ahead of what was written and not sent, whose files are still attached.
+    _draft.text.text = '$d${_draft.text.text}';
     Composer.draft.value = null;
     Composer.draftScope = null;
   }

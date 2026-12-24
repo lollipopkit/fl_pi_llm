@@ -125,6 +125,21 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('what is asked about joins what was not sent', (tester) async {
+    Future<void> composer() => show(
+      tester,
+      Composer(chatId: null, scope: 'terminal', onChatCreated: (_) {}),
+    );
+    await composer();
+    await tester.enterText(find.byType(TextField), 'why is this?');
+    await tester.pumpWidget(const SizedBox());
+    Composer.draftScope = 'terminal';
+    Composer.draft.value = '```\nerror 5\n```\n\n';
+    await composer();
+    expect(written(tester), '```\nerror 5\n```\n\nwhy is this?');
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a file that cannot be sent makes no chat, and stays', (tester) async {
     final file = File('${dir.path}/bad.bin')..writeAsBytesSync([0xff, 0xfe, 0xfd, 0x00, 0xc3]);
     final chats = LlmStores.chat.all().length;
