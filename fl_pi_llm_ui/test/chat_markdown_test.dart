@@ -47,4 +47,17 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.textContaining('plain text', findRichText: true), findsOneWidget);
   });
+
+  testWidgets('known languages, tabs, and empty fenced blocks render cleanly without throwing', (tester) async {
+    await pump(
+      tester,
+      const ChatMarkdown(
+        '```dart\n\tfinal x = 42;\n```\n\n'
+        '```sh\n\n```',
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('    final x = 42;', findRichText: true), findsOneWidget);
+    expect(find.text('sh'), findsOneWidget);
+  });
 }
