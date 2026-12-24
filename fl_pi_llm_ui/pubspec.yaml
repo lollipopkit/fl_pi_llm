@@ -23,7 +23,6 @@ dependencies:
       ref: main
   dio: ^5.4.2+1
   file_picker: ^13.4.1
-  re_highlight: ^0.0.3
   flutter_markdown_plus: ^1.0.12
   flutter_markdown_plus_latex: ^1.0.5
   html: ^0.15.7

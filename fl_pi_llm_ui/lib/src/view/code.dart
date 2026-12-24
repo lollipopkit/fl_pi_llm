@@ -1,7 +1,5 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:re_highlight/languages/all.dart';
-import 'package:re_highlight/re_highlight.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:fl_pi_llm_ui/src/view/section_list.dart';
 import 'package:fl_pi_llm_ui/src/config.dart';
@@ -84,96 +82,58 @@ class _CodeBlock extends StatelessWidget {
   }
 }
 
-final _highlight = Highlight()..registerLanguages(builtinAllLanguages);
+const _kMaxHighlightCacheEntries = 64;
+const _kMaxCachedCodeLength = 32 * 1024;
+final _spanCache = <(String, String, int), TextSpan>{};
 
 /// [code] as highlighted spans, in [Text.rich] rather than `HighlightView`'s
-/// bare `RichText`, which a `SelectionArea` cannot select. A language the
-/// highlighter does not know is shown plain.
+/// bare `RichText`, which a `SelectionArea` cannot select. Uses `fl_lib`'s
+/// pure-Rust highlighter when initialized; unknown languages or environments
+/// without the native library fall back to plain text.
 TextSpan _highlighted(String code, String language, Map<String, TextStyle> theme) {
   final style = _textStyle.copyWith(color: theme['root']?.color);
   final lang = language.trim().toLowerCase();
-  if (lang.isEmpty || _highlight.getLanguage(lang) == null) {
+  if (code.isEmpty || lang.isEmpty) {
     return TextSpan(text: code, style: style);
   }
-  try {
-    final result = _highlight.highlight(code: code, language: lang);
-    // `Highlight` runs in safe mode by default and captures internal errors in
-    // `errorRaised` with a truncated token tree; fall back to plain text.
-    if (result.errorRaised != null) {
-      return TextSpan(text: code, style: style);
+  final cacheable = code.length <= _kMaxCachedCodeLength;
+  final key = (code, lang, identityHashCode(theme));
+  if (cacheable) {
+    final cached = _spanCache.remove(key);
+    if (cached != null) {
+      _spanCache[key] = cached;
+      return cached;
     }
-    final renderer = _ThemeSpanRenderer(style, theme);
-    result.render(renderer);
-    return renderer.span ?? TextSpan(text: code, style: style);
+  }
+  final TextSpan? span;
+  try {
+    span = highlightCodeToTextSpan(
+      code: code,
+      language: lang,
+      baseStyle: style,
+      theme: theme,
+    );
   } catch (_) {
     return TextSpan(text: code, style: style);
   }
-}
-
-/// Renders `re_highlight` nodes into [TextSpan]s, resolving dotted highlight.js
-/// 11 scopes (such as `title.function.invoke`) from most specific to base key.
-final class _ThemeSpanRenderer implements HighlightRenderer {
-  _ThemeSpanRenderer(this._base, this._theme);
-
-  final TextStyle _base;
-  final Map<String, TextStyle> _theme;
-  final List<List<InlineSpan>> _stack = [<InlineSpan>[]];
-  final List<TextStyle?> _styles = [null];
-
-  TextSpan? get span {
-    final children = _stack.first;
-    if (children.isEmpty) return null;
-    return TextSpan(style: _base, children: children);
+  if (span == null) {
+    return TextSpan(text: code, style: style);
   }
-
-  TextStyle? _resolveScope(String? scope) {
-    if (scope == null) return null;
-    var candidate = scope;
-    while (true) {
-      final hit = _theme[candidate];
-      if (hit != null) return hit;
-      final dot = candidate.lastIndexOf('.');
-      if (dot <= 0) return null;
-      candidate = candidate.substring(0, dot);
+  if (cacheable) {
+    _spanCache[key] = span;
+    while (_spanCache.length > _kMaxHighlightCacheEntries) {
+      _spanCache.remove(_spanCache.keys.first);
     }
   }
-
-  @override
-  void addText(String text) {
-    _stack.last.add(TextSpan(text: text));
-  }
-
-  @override
-  void openNode(DataNode node) {
-    _styles.add(_resolveScope(node.scope));
-    _stack.add(<InlineSpan>[]);
-  }
-
-  @override
-  void closeNode(DataNode node) {
-    final children = _stack.removeLast();
-    final style = _styles.removeLast();
-    if (children.isEmpty) return;
-    if (style == null) {
-      _stack.last.addAll(children);
-      return;
-    }
-    if (children.length == 1) {
-      final only = children.first;
-      if (only is TextSpan && only.style == null && only.children == null) {
-        _stack.last.add(TextSpan(text: only.text, style: style));
-        return;
-      }
-    }
-    _stack.last.add(TextSpan(style: style, children: children));
-  }
+  return span;
 }
 
 const _darkTheme = {
   'comment': TextStyle(color: Color(0xffd4d0ab)),
+  'doctag': TextStyle(color: Color(0xffd4d0ab), fontWeight: FontWeight.bold),
   'quote': TextStyle(color: Color(0xffd4d0ab)),
   'variable': TextStyle(color: Color(0xffffa07a)),
-  'template-variable': TextStyle(color: Color(0xffffa07a)),
+  'subst': TextStyle(color: Color(0xffffa07a)),
   'tag': TextStyle(color: Color(0xffffa07a)),
   'name': TextStyle(color: Color(0xffffa07a)),
   'selector-id': TextStyle(color: Color(0xffffa07a)),
@@ -182,12 +142,12 @@ const _darkTheme = {
   'deletion': TextStyle(color: Color(0xffffa07a)),
   'number': TextStyle(color: Color(0xfff5ab35)),
   'built_in': TextStyle(color: Color(0xfff5ab35)),
-  'builtin-name': TextStyle(color: Color(0xfff5ab35)),
   'literal': TextStyle(color: Color(0xfff5ab35)),
   'type': TextStyle(color: Color(0xfff5ab35)),
   'params': TextStyle(color: Color(0xfff5ab35)),
   'meta': TextStyle(color: Color(0xfff5ab35)),
   'link': TextStyle(color: Color(0xfff5ab35)),
+  'attr': TextStyle(color: Color(0xffffd700)),
   'attribute': TextStyle(color: Color(0xffffd700)),
   'string': TextStyle(color: Color(0xffabe338)),
   'symbol': TextStyle(color: Color(0xffabe338)),
@@ -207,9 +167,10 @@ const _darkTheme = {
 
 const _lightTheme = {
   'comment': TextStyle(color: Color(0xff696969)),
+  'doctag': TextStyle(color: Color(0xff696969), fontWeight: FontWeight.bold),
   'quote': TextStyle(color: Color(0xff696969)),
   'variable': TextStyle(color: Color(0xffd91e18)),
-  'template-variable': TextStyle(color: Color(0xffd91e18)),
+  'subst': TextStyle(color: Color(0xffd91e18)),
   'tag': TextStyle(color: Color(0xffd91e18)),
   'name': TextStyle(color: Color(0xffd91e18)),
   'selector-id': TextStyle(color: Color(0xffd91e18)),
@@ -218,12 +179,12 @@ const _lightTheme = {
   'deletion': TextStyle(color: Color(0xffd91e18)),
   'number': TextStyle(color: Color(0xffaa5d00)),
   'built_in': TextStyle(color: Color(0xffaa5d00)),
-  'builtin-name': TextStyle(color: Color(0xffaa5d00)),
   'literal': TextStyle(color: Color(0xffaa5d00)),
   'type': TextStyle(color: Color(0xffaa5d00)),
   'params': TextStyle(color: Color(0xffaa5d00)),
   'meta': TextStyle(color: Color(0xffaa5d00)),
   'link': TextStyle(color: Color(0xffaa5d00)),
+  'attr': TextStyle(color: Color(0xffaa5d00)),
   'attribute': TextStyle(color: Color(0xffaa5d00)),
   'string': TextStyle(color: Color(0xff008000)),
   'symbol': TextStyle(color: Color(0xff008000)),
