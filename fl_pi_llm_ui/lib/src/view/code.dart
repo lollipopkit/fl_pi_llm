@@ -1,6 +1,7 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:highlight/highlight.dart' show Node, highlight;
+import 'package:re_highlight/languages/all.dart';
+import 'package:re_highlight/re_highlight.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:fl_pi_llm_ui/src/view/section_list.dart';
 import 'package:fl_pi_llm_ui/src/config.dart';
@@ -83,21 +84,89 @@ class _CodeBlock extends StatelessWidget {
   }
 }
 
+final _highlight = Highlight()..registerLanguages(builtinAllLanguages);
+
 /// [code] as highlighted spans, in [Text.rich] rather than `HighlightView`'s
 /// bare `RichText`, which a `SelectionArea` cannot select. A language the
 /// highlighter does not know is shown plain.
 TextSpan _highlighted(String code, String language, Map<String, TextStyle> theme) {
   final style = _textStyle.copyWith(color: theme['root']?.color);
-  final List<Node>? nodes;
+  final lang = language.trim().toLowerCase();
+  if (lang.isEmpty || _highlight.getLanguage(lang) == null) {
+    return TextSpan(text: code, style: style);
+  }
   try {
-    nodes = highlight.parse(code, language: language.isEmpty ? 'plaintext' : language).nodes;
+    final result = _highlight.highlight(code: code, language: lang);
+    // `Highlight` runs in safe mode by default and captures internal errors in
+    // `errorRaised` with a truncated token tree; fall back to plain text.
+    if (result.errorRaised != null) {
+      return TextSpan(text: code, style: style);
+    }
+    final renderer = _ThemeSpanRenderer(style, theme);
+    result.render(renderer);
+    return renderer.span ?? TextSpan(text: code, style: style);
   } catch (_) {
     return TextSpan(text: code, style: style);
   }
-  TextSpan span(Node node) => node.value != null
-      ? TextSpan(text: node.value, style: theme[node.className])
-      : TextSpan(style: theme[node.className], children: [for (final child in node.children ?? const <Node>[]) span(child)]);
-  return TextSpan(style: style, children: [for (final node in nodes ?? const <Node>[]) span(node)]);
+}
+
+/// Renders `re_highlight` nodes into [TextSpan]s, resolving dotted highlight.js
+/// 11 scopes (such as `title.function.invoke`) from most specific to base key.
+final class _ThemeSpanRenderer implements HighlightRenderer {
+  _ThemeSpanRenderer(this._base, this._theme);
+
+  final TextStyle _base;
+  final Map<String, TextStyle> _theme;
+  final List<List<InlineSpan>> _stack = [<InlineSpan>[]];
+  final List<TextStyle?> _styles = [null];
+
+  TextSpan? get span {
+    final children = _stack.first;
+    if (children.isEmpty) return null;
+    return TextSpan(style: _base, children: children);
+  }
+
+  TextStyle? _resolveScope(String? scope) {
+    if (scope == null) return null;
+    var candidate = scope;
+    while (true) {
+      final hit = _theme[candidate];
+      if (hit != null) return hit;
+      final dot = candidate.lastIndexOf('.');
+      if (dot <= 0) return null;
+      candidate = candidate.substring(0, dot);
+    }
+  }
+
+  @override
+  void addText(String text) {
+    _stack.last.add(TextSpan(text: text));
+  }
+
+  @override
+  void openNode(DataNode node) {
+    _styles.add(_resolveScope(node.scope));
+    _stack.add(<InlineSpan>[]);
+  }
+
+  @override
+  void closeNode(DataNode node) {
+    final children = _stack.removeLast();
+    final style = _styles.removeLast();
+    if (children.isEmpty) return;
+    if (style == null) {
+      _stack.last.addAll(children);
+      return;
+    }
+    if (children.length == 1) {
+      final only = children.first;
+      if (only is TextSpan && only.style == null && only.children == null) {
+        _stack.last.add(TextSpan(text: only.text, style: style));
+        return;
+      }
+    }
+    _stack.last.add(TextSpan(style: style, children: children));
+  }
 }
 
 const _darkTheme = {
