@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm/fl_pi_llm.dart';
 import 'package:fl_pi_llm_ui/src/config.dart';
+import 'package:fl_pi_llm_ui/src/core/composer_draft.dart';
 import 'package:fl_pi_llm_ui/src/core/llm.dart';
 import 'package:fl_pi_llm_ui/src/core/permissions.dart';
 import 'package:fl_pi_llm_ui/src/skills/skills.dart';
@@ -784,6 +785,7 @@ abstract final class Chats {
       // A chat that never sent anything has no session.
       Loggers.app.fine('Delete session $id: $e', null, s);
     }
+    ComposerDraft.drop(id);
     LlmStores.chat.delete(id);
   }
 
@@ -941,6 +943,9 @@ abstract final class Chats {
 
   // ---------------------------------------------------------------------------
   // Attachments
+
+  /// Throws what [send] would for [files], [UnsupportedAttachment] among it.
+  static Future<void> checkAttachments(List<String> files) => _compose('', files);
 
   /// The prompt text with text files inlined, and the images as pi parts.
   static Future<(String, List<Map<String, Object?>>)> _compose(String text, List<String> files) async {

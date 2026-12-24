@@ -60,6 +60,47 @@ void main() {
     expect(LlmSecrets.take('chat', pw), 'hunter2');
   });
 
+  testWidgets('what is filled in stays when it is scrolled away and back', (tester) async {
+    final pending = PendingInput('chat', request);
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView.builder(
+            controller: scroll,
+            itemCount: 30,
+            itemBuilder: (_, i) => i == 0 ? AskUserCard(pending: pending) : const SizedBox(height: 300),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('SQLite'));
+    await tester.tap(find.text('Other').last);
+    await tester.pump();
+    await tester.enterText(find.byType(TextField).first, 'Tracing');
+    await tester.enterText(find.byType(TextField).last, 'hunter2');
+    // A focused field keeps its item: the reader has put the keyboard away.
+    FocusManager.instance.primaryFocus?.unfocus();
+    // So does the ink of a tap, until it has faded.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+
+    scroll.jumpTo(6000);
+    await tester.pump();
+    expect(find.byType(AskUserCard, skipOffstage: false), findsNothing);
+    scroll.jumpTo(0);
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus?.context?.widget, isNot(isA<EditableText>()), reason: 'nobody asked for the keyboard');
+
+    await tester.tap(find.text(libL10n.ok));
+    expect(pending.done, isTrue);
+    final answer = await pending.answer as UserInputSubmitted;
+    expect(answer.answers['db'], 'SQLite');
+    expect(answer.answers['feat'], [{'other': 'Tracing'}]);
+    expect(LlmSecrets.take('chat', answer.values['pw'] as Map), 'hunter2');
+  });
+
   testWidgets('a single choice: its own answer replaces the option', (tester) async {
     final pending = await pump(tester);
     await tester.tap(find.text('PostgreSQL'));

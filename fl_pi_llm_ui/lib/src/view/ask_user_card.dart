@@ -18,34 +18,49 @@ class AskUserCard extends StatefulWidget {
   State<AskUserCard> createState() => _AskUserCardState();
 }
 
-class _AskUserCardState extends State<AskUserCard> {
-  UserInputRequest get _req => widget.pending.request;
+/// What is filled in of a form so far. As long as the form itself: the card is
+/// an item of a list, built again each time it is scrolled back to.
+final class _Filled {
+  _Filled(this._req);
+
+  final UserInputRequest _req;
+
+  static final _of = Expando<_Filled>();
+
+  static _Filled of(PendingInput pending) => _of[pending] ??= _Filled(pending.request);
 
   /// Chosen options' labels, by question id.
-  late final _chosen = {for (final q in _req.questions) q.id: <String>{}};
+  late final chosen = {for (final q in _req.questions) q.id: <String>{}};
 
   /// Whether a question's own answer ("Other") is chosen, and what it says.
-  late final _otherOn = {for (final q in _req.questions) q.id: false};
-  late final _other = {for (final q in _req.questions) q.id: TextEditingController()};
+  late final otherOn = {for (final q in _req.questions) q.id: false};
+  late final other = {for (final q in _req.questions) q.id: TextEditingController()};
 
-  late final _text = <String, TextEditingController>{
+  late final text = <String, TextEditingController>{
     for (final f in _req.fields)
       if (f.type != UserInputType.boolean)
         f.id: TextEditingController(text: f.defaultValue == null ? '' : '${f.defaultValue}'),
   };
-  late final _bool = <String, bool>{
+  late final flags = <String, bool>{
     for (final f in _req.fields)
       if (f.type == UserInputType.boolean) f.id: f.defaultValue == true,
   };
+}
+
+class _AskUserCardState extends State<AskUserCard> {
+  UserInputRequest get _req => widget.pending.request;
+  _Filled get _filled => _Filled.of(widget.pending);
+
+  Map<String, Set<String>> get _chosen => _filled.chosen;
+  Map<String, bool> get _otherOn => _filled.otherOn;
+  Map<String, TextEditingController> get _other => _filled.other;
+  Map<String, TextEditingController> get _text => _filled.text;
+  Map<String, bool> get _bool => _filled.flags;
   final _errors = <String, String>{};
 
-  @override
-  void dispose() {
-    for (final c in [..._text.values, ..._other.values]) {
-      c.dispose();
-    }
-    super.dispose();
-  }
+  /// The question whose own answer was just chosen: its field takes the
+  /// keyboard then, not when it is scrolled back to.
+  String? _writing;
 
   void _choose(UserQuestion q, String label) => setState(() {
     final set = _chosen[q.id]!;
@@ -63,6 +78,7 @@ class _AskUserCardState extends State<AskUserCard> {
   void _chooseOther(UserQuestion q) => setState(() {
     final on = !_otherOn[q.id]!;
     _otherOn[q.id] = q.multiSelect ? on : true;
+    _writing = q.id;
     if (!q.multiSelect) _chosen[q.id]!.clear();
     _errors.remove(q.id);
   });
@@ -225,7 +241,7 @@ class _AskUserCardState extends State<AskUserCard> {
         if (_otherOn[q.id]!)
           Padding(
             padding: const EdgeInsets.only(top: 5),
-            child: Input(controller: _other[q.id], autoFocus: true, hint: llmL10n.otherAnswerHint, onSubmitted: (_) => _submit()),
+            child: Input(controller: _other[q.id], autoFocus: _writing == q.id, hint: llmL10n.otherAnswerHint, onSubmitted: (_) => _submit()),
           ),
         _error(q.id),
       ],

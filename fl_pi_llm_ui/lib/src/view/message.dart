@@ -95,15 +95,23 @@ class ChatMarkdown extends StatelessWidget {
 /// assistant and tool entry up to the next user message), or a summary.
 sealed class ThreadBlock {
   const ThreadBlock();
+
+  /// What it draws, in order; never empty.
+  List<LlmEntry> get entries;
 }
 
 final class UserBlock extends ThreadBlock {
   const UserBlock(this.entry);
   final LlmEntry entry;
+
+  @override
+  List<LlmEntry> get entries => [entry];
 }
 
 final class ReplyBlock extends ThreadBlock {
   ReplyBlock(this.entries, {this.to});
+
+  @override
   final List<LlmEntry> entries;
 
   /// The user message it answers, if the thread has it.
@@ -113,6 +121,9 @@ final class ReplyBlock extends ThreadBlock {
 final class SummaryBlock extends ThreadBlock {
   const SummaryBlock(this.entry);
   final LlmEntry entry;
+
+  @override
+  List<LlmEntry> get entries => [entry];
 }
 
 /// [entries] as blocks, in order.

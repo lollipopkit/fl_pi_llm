@@ -6,6 +6,7 @@ import 'package:fl_pi_llm/fl_pi_llm.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fl_pi_llm_ui/src/core/chats.dart';
+import 'package:fl_pi_llm_ui/src/core/composer_draft.dart';
 import 'package:fl_pi_llm_ui/src/core/user_input.dart';
 import 'package:fl_pi_llm_ui/src/core/llm.dart';
 import 'package:fl_pi_llm_ui/src/res/l10n.dart';
@@ -52,9 +53,12 @@ class Composer extends StatefulWidget {
 }
 
 class _ComposerState extends State<Composer> {
-  final _ctrl = TextEditingController();
+  /// Its text and files, kept while this is away.
+  ComposerDraft get _draft => ComposerDraft.of(widget.chatId, scope: widget.scope);
   final _focus = FocusNode();
-  final _files = <String>[].vn;
+
+  /// What is attached to the message that makes the chat is being looked at.
+  var _checking = false;
 
   @override
   void initState() {
@@ -72,9 +76,7 @@ class _ComposerState extends State<Composer> {
   @override
   void dispose() {
     Composer.draft.removeListener(_takeDraft);
-    _ctrl.dispose();
     _focus.dispose();
-    _files.dispose();
     super.dispose();
   }
 
@@ -83,7 +85,7 @@ class _ComposerState extends State<Composer> {
     // A chat's composer leaves it to the new chat's, which is on its way —
     // and another place's new-chat composer to that place's.
     if (d == null || widget.chatId != null || Composer.draftScope != widget.scope) return;
-    _ctrl.text = d;
+    _draft.text.text = d;
     Composer.draft.value = null;
     Composer.draftScope = null;
   }
@@ -110,19 +112,20 @@ class _ComposerState extends State<Composer> {
   }
 
   Future<void> _send() async {
+    final draft = _draft;
     // With a form waiting, a message is the answer instead of it: the form is
     // cancelled, and what was written goes to the model with that.
     if (_pendingInput != null) {
-      final text = _ctrl.text.trim();
+      final text = draft.text.text.trim();
       if (text.isEmpty) return;
-      _ctrl.clear();
+      draft.text.clear();
       Chats.cancelInput(widget.chatId!, message: text);
       return;
     }
-    if (_running) return;
-    final raw = _ctrl.text;
+    if (_running || _checking) return;
+    final raw = draft.text.text;
     final text = raw.trim();
-    final files = [..._files.value];
+    final files = [...draft.files.value];
     if (text.isEmpty && files.isEmpty) return;
     if (_model == null) {
       await pickModel(context);
@@ -130,35 +133,53 @@ class _ComposerState extends State<Composer> {
     }
     var id = widget.chatId;
     if (id == null) {
+      // Before the chat is made: one that cannot be sent leaves none behind.
+      if (files.isNotEmpty) {
+        _checking = true;
+        try {
+          await Chats.checkAttachments(files);
+        } catch (e) {
+          _sayWhy(e);
+          return;
+        } finally {
+          _checking = false;
+        }
+        if (!mounted) return;
+      }
       id = Chats.create(scope: widget.scope);
       Composer._keepFocus = _focus.hasFocus;
       widget.onChatCreated(id);
     }
-    _ctrl.clear();
-    _files.value = [];
+    draft.clear();
     try {
       await Chats.send(id, text, files: files);
     } catch (e, s) {
       Loggers.app.warning('Send', e, s);
-      Toast.show(e is UnsupportedAttachment ? llmL10n.attachUnsupported(e.name) : '$e');
-      // What was written is not lost with the send: back where it was, if
-      // this composer is still the one on screen and nothing new was typed.
-      if (mounted && _ctrl.text.isEmpty && _files.value.isEmpty) {
-        _ctrl.text = raw;
-        _files.value = files;
+      _sayWhy(e);
+      // What was written is not lost with the send: back in the chat it was
+      // for, whose composer may be another by now, unless something new was
+      // typed there.
+      final back = ComposerDraft.of(id);
+      if (back.isEmpty) {
+        back.text.text = raw;
+        back.files.value = files;
       }
     }
   }
 
+  static void _sayWhy(Object e) =>
+      Toast.show(e is UnsupportedAttachment ? llmL10n.attachUnsupported(e.name) : '$e');
+
   @override
   Widget build(BuildContext context) {
     final scheme = context.theme.colorScheme;
+    final draft = _draft;
     return ComposerBox(
-      controller: _ctrl,
+      controller: draft.text,
       focusNode: _focus,
       hint: llmL10n.message,
       onSubmit: _send,
-      top: _files.listenVal((files) {
+      top: draft.files.listenVal((files) {
         if (files.isEmpty) return UIs.placeholder;
         return Align(
           alignment: Alignment.centerLeft,
@@ -168,7 +189,7 @@ class _ComposerState extends State<Composer> {
               for (final f in files)
                 InputChip(
                   label: Text(f.split(RegExp(r'[/\\]')).last, style: UIs.text12),
-                  onDeleted: () => _files.value = [..._files.value]..remove(f),
+                  onDeleted: () => draft.files.value = [...draft.files.value]..remove(f),
                 ),
             ],
           ),
@@ -176,9 +197,7 @@ class _ComposerState extends State<Composer> {
       }),
       actions: [
         // The pickers outlive a composer closed while they are open.
-        AttachButton(onPicked: (paths) {
-          if (mounted) _files.value = [..._files.value, ...paths];
-        }),
+        AttachButton(onPicked: (paths) => draft.files.value = [...draft.files.value, ...paths]),
         PermissionModeChip.local(),
         // The default follows the providers: one chosen on another device
         // may name a provider that is not here, or not yet.
