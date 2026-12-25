@@ -16,6 +16,12 @@ final class _McpServer {
   Timer? retry;
   int attempts = 0;
 
+  /// Since when it is connected, for [attempts] to start over once that held.
+  DateTime? connectedAt;
+
+  /// An error is being looked into ([McpTools._checkOn]).
+  bool checking = false;
+
   /// Its headers and tokens, read from the keychain when connecting.
   McpSecret secret = const McpSecret();
 
@@ -52,6 +58,11 @@ abstract final class McpTools {
   static const _maxAttempts = 3;
   static const _retryDelay = Duration(seconds: 5);
   static const _callTimeout = Duration(minutes: 5);
+  static const _pingTimeout = Duration(seconds: 15);
+
+  /// How long a connection holds before its drop is a new one: a server that
+  /// goes again at once uses up [_maxAttempts] instead of being tried for ever.
+  static const _held = Duration(minutes: 1);
 
   /// Notified when a server connects, drops or relists its tools.
   static final changes = RNode();
@@ -94,7 +105,7 @@ abstract final class McpTools {
       ..client = client;
     // The client's, not the transport's: the client takes those over.
     client
-      ..onerror = ((e) => _dropped(s, transport, '$e'))
+      ..onerror = ((e) => _checkOn(s, transport, e))
       ..onclose = (() => _dropped(s, transport, null));
     // Only the newest connect may say how the server is: an older one still
     // connecting goes quiet as soon as another starts.
@@ -109,9 +120,9 @@ abstract final class McpTools {
       );
       s
         ..connected = true
+        ..connectedAt = DateTime.now()
         ..needsSignIn = false
-        ..error = null
-        ..attempts = 0;
+        ..error = null;
       await _listTools(s);
       Loggers.app.info('MCP ${s.label}: ${s.tools.length} tools');
     } catch (e, s_) {
@@ -160,11 +171,33 @@ abstract final class McpTools {
   static bool _isUnauthorized(Object e) =>
       e is UnauthorizedError || (e is McpError && RegExp(r'\(HTTP 40[13]\)').hasMatch(e.message));
 
-  /// [transport] errored or closed. Only the current one counts: an old one
-  /// closing after a reconnect says nothing about the server.
+  /// Whether the server is still there after [error] on [transport], which has
+  /// one for its event stream as well: a proxy cuts that when it has been
+  /// silent, and the transport opens it again by itself. Taken for a drop, a
+  /// new connection would end the calls that are running on this one.
+  static Future<void> _checkOn(_McpServer s, Transport transport, Object error) async {
+    final client = s.client;
+    if (!identical(s.transport, transport) || !s.connected || s.checking || client == null) return;
+    s.checking = true;
+    try {
+      await client.ping(const RequestOptions(timeout: _pingTimeout));
+      Loggers.app.fine('MCP ${s.label}: $error');
+    } catch (e) {
+      // One that has no `ping` has answered as well.
+      if (e is McpError && e.code == ErrorCode.methodNotFound.value) return;
+      _dropped(s, transport, '$error');
+    } finally {
+      s.checking = false;
+    }
+  }
+
+  /// [transport] closed, or its server does not answer. Only the current one
+  /// counts: an old one closing after a reconnect says nothing about the server.
   static void _dropped(_McpServer s, Transport transport, String? error) {
     if (!identical(s.transport, transport) || !s.connected) return;
     Loggers.app.warning('MCP ${s.label} dropped: ${error ?? 'closed'}');
+    final since = s.connectedAt;
+    if (since != null && DateTime.now().difference(since) >= _held) s.attempts = 0;
     s
       ..connected = false
       ..error = error;

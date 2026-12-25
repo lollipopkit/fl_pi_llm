@@ -165,15 +165,21 @@ final class _McpTokens implements OAuthClientProvider {
   @override
   Future<void> redirectToAuthorization() async {}
 
-  /// The renewed tokens, or null for a sign-in again: the old ones are dropped
-  /// either way, being of no more use.
+  /// The renewed tokens, or null for a sign-in again, once the authorization
+  /// server has refused the old ones and they are dropped.
+  ///
+  /// Throws where it did not say so: not reached, or failing. The tokens are
+  /// kept then, and the connection fails and is tried again like any other.
   Future<McpOAuthTokens?> _refresh(McpOAuthTokens t) async {
     McpOAuthTokens? next;
-    if (t.canRefresh) {
+    if (t.canRefresh && McpAuth.canCarrySecrets(t.tokenEndpoint!)) {
       try {
         next = await McpAuth.refresh(t);
-      } catch (e) {
-        Loggers.app.warning('MCP ${s.label}: refresh', e);
+      } on DioException catch (e) {
+        // RFC 6749 section 5.2: 400, or 401 for the client.
+        final status = e.response?.statusCode;
+        if (status != HttpStatus.badRequest && status != HttpStatus.unauthorized) rethrow;
+        Loggers.app.warning('MCP ${s.label}: refresh refused', e);
       }
     }
     s.secret = s.secret.withOAuth(next);

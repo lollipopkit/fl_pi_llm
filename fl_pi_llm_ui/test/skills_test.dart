@@ -419,6 +419,14 @@ void main() {
       expect(Skills.filesOf('pdf'), ['SKILL.md', 'forms.md']);
       expect(Skills.fingerprints?['pdf'], fingerprint);
 
+      // As a Windows build sent it.
+      Skills.import('pdf', {
+        ...carried,
+        'files': {...(carried['files'] as Map), r'references\x.md': base64Encode(_b('X.')), r'..\..\out.md': base64Encode(_b('no'))},
+      });
+      expect(Skills.filesOf('pdf'), ['SKILL.md', 'forms.md', 'references/x.md']);
+      expect(File('${other.parent.path}/out.md').existsSync(), isFalse);
+
       Skills.import('pdf', null);
       expect(Skills.all, isEmpty);
       expect(() => Skills.import('../x', carried), throwsArgumentError);

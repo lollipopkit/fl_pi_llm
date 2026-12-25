@@ -33,6 +33,21 @@ final class _Mock {
   int codeExpiresIn = 3600;
   bool refreshFails = false;
 
+  /// What the token endpoint answers instead, while its server is failing.
+  int? tokenStatus;
+
+  /// Answer a `GET` with an event stream that is cut at once, as a proxy does
+  /// with one that has been silent.
+  bool cutsStream = false;
+  int streams = 0;
+
+  /// Neither a tool list nor a ping is answered any more.
+  bool gone = false;
+  bool pings = true;
+
+  /// Connections made, by the `initialize` each begins with.
+  int connects = 0;
+
   final grants = <String>[];
   final bearers = <String>[];
   String? registeredRedirect;
@@ -77,6 +92,7 @@ final class _Mock {
         final form = Uri.splitQueryString(await utf8.decodeStream(req));
         final grant = form['grant_type']!;
         grants.add(grant);
+        if (tokenStatus case final status?) return _json(req, const {}, status);
         if (grant == 'refresh_token' && (refreshFails || form['client_id'] != 'client-1')) {
           return _json(req, {'error': 'invalid_grant'}, 400);
         }
@@ -111,6 +127,16 @@ final class _Mock {
       await req.response.close();
       return;
     }
+    if (req.method == 'GET' && cutsStream) {
+      streams++;
+      await utf8.decodeStream(req);
+      req.response
+        ..bufferOutput = false
+        ..headers.contentType = ContentType('text', 'event-stream');
+      final socket = await req.response.detachSocket();
+      socket.destroy();
+      return;
+    }
     if (req.method != 'POST') {
       req.response.statusCode = 405;
       await req.response.close();
@@ -123,7 +149,14 @@ final class _Mock {
       await req.response.close();
       return;
     }
+    if (msg['method'] == 'initialize') connects++;
+    if (gone && msg['method'] != 'initialize') {
+      req.response.statusCode = 503;
+      await req.response.close();
+      return;
+    }
     final result = switch (msg['method']) {
+      'ping' when pings => <String, Object?>{},
       'initialize' => {
         'protocolVersion': (msg['params'] as Map)['protocolVersion'],
         'capabilities': {'tools': {}},
@@ -186,6 +219,18 @@ Map<String, Object?>? _stored(String url) {
   final secret = McpSecrets.read(McpTools.nameFor(url));
   return secret.isEmpty ? null : secret.toJson();
 }
+
+/// [t], its access token past its time.
+McpOAuthTokens _expired(McpOAuthTokens t) => McpOAuthTokens(
+  accessToken: t.accessToken,
+  refreshToken: t.refreshToken,
+  expiresAt: DateTime.now().subtract(const Duration(hours: 1)),
+  issuer: t.issuer,
+  resource: t.resource,
+  clientId: t.clientId,
+  tokenEndpoint: t.tokenEndpoint,
+  scope: t.scope,
+);
 
 void main() {
   // No `TestWidgetsFlutterBinding`: it answers every HTTP request with a 400.
@@ -260,6 +305,41 @@ void main() {
         McpAuth.signIn('http://mcp.example.net/mcp', open: (_) async {}),
         throwsStateError,
       );
+    });
+  });
+
+  group('a connection', () {
+    for (final pings in [true, false]) {
+      test('outlives its event stream${pings ? '' : ', of a server without ping'}', () async {
+        mock
+          ..apiKey = 'k-1'
+          ..pings = pings
+          ..cutsStream = true;
+        final id = McpTools.nameFor(mock.url);
+        await McpTools.saveServer(url: mock.url, headers: {'X-Api-Key': 'k-1'});
+        while (mock.streams == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        expect(McpTools.isServerConnected(id), isTrue);
+        expect(McpTools.toolCounts[id], 1);
+        expect(mock.connects, 1);
+      });
+    }
+
+    test('is given up when the server does not answer', () async {
+      mock
+        ..apiKey = 'k-1'
+        ..cutsStream = true;
+      final id = McpTools.nameFor(mock.url);
+      await McpTools.saveServer(url: mock.url, headers: {'X-Api-Key': 'k-1'});
+      expect(McpTools.isServerConnected(id), isTrue);
+      mock.gone = true;
+      final deadline = DateTime.now().add(const Duration(seconds: 20));
+      while (McpTools.isServerConnected(id) && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(McpTools.isServerConnected(id), isFalse);
     });
   });
 
@@ -413,6 +493,27 @@ void main() {
       expect(McpTools.isServerConnected(id), isFalse);
       expect(McpTools.needsSignIn(id), isTrue);
       expect(_stored(mock.url)?['oauth'], isNull);
+    });
+
+    test('a refresh that nobody answered keeps the sign-in', () async {
+      mock
+        ..codeExpiresIn = 30
+        ..tokenStatus = null;
+      final id = McpTools.nameFor(mock.url);
+      await McpTools.connect(mock.url);
+      await McpTools.signIn(id, open: mock.approve);
+      // Expired again, with the authorization server down.
+      final secret = McpSecrets.read(id);
+      McpSecrets.write(id, secret.withOAuth(_expired(secret.oauth!)));
+      mock.tokenStatus = 503;
+      await McpTools.connect(mock.url);
+      expect(McpTools.isServerConnected(id), isFalse);
+      expect(McpTools.needsSignIn(id), isFalse, reason: 'nobody refused it');
+      expect((_stored(mock.url)!['oauth'] as Map)['refreshToken'], secret.oauth!.refreshToken);
+
+      mock.tokenStatus = null;
+      await McpTools.retryConnection(mock.url);
+      expect(McpTools.isServerConnected(id), isTrue);
     });
 
     test('signing out forgets the tokens', () async {
