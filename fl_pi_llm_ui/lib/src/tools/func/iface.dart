@@ -34,9 +34,11 @@ abstract class ToolFunc {
   /// it to be weighed; null for a tool that runs none.
   String? shellCommand(_Map args) => null;
 
-  /// Whether [shellCommand] is given to PowerShell or cmd.exe, whose quotes are
-  /// not a POSIX shell's: a rule must read the command as they do.
-  bool onWindows(_Map args) => false;
+  /// Whether [shellCommand], of a call in chat [chatId], is given to PowerShell
+  /// or cmd.exe, whose quotes are not a POSIX shell's: a rule must read the
+  /// command as they do. True where it is not known: a rule then allows only
+  /// what every shell reads alike.
+  bool onWindows(_Map args, String chatId) => false;
 
   /// Whether "always allow" is offered for it. Off for a tool that no single
   /// answer covers: it asks every time the permissions leave it to the user.

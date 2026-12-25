@@ -35,7 +35,7 @@ abstract final class LlmApprovals {
     // An MCP tool's word that it only reads changes nothing: the mode decides.
     final claimed = tool?.effect(call.args) ?? (mcp?.destructive ?? false ? LlmEffect.danger : LlmEffect.change);
     final command = tool?.shellCommand(call.args);
-    final windows = tool?.onWindows(call.args) ?? false;
+    final windows = tool?.onWindows(call.args, call.sessionId) ?? false;
     final subject = command ?? '${call.name} ${tool?.summary(call.args) ?? call.args}';
     return switch (LlmPermissionRules.decide(p, p.mode, command: command, windows: windows, claimed: claimed)) {
       LlmRun() => (decided: const LlmApproval.allow(), remembered: false),
