@@ -61,6 +61,15 @@ final class UnsupportedAttachment implements Exception {
   String toString() => 'Cannot attach $name: only images and text files up to 512 KB';
 }
 
+/// Validated and encoded attachments ready for [Chats.send], so files are read
+/// and encoded once even when checked before creating a chat.
+final class PreparedAttachments {
+  const PreparedAttachments._(this._inlined, this._images);
+
+  final List<String> _inlined;
+  final List<Map<String, Object?>> _images;
+}
+
 /// A chat as another device takes it ([Chats.exportChat]): its entries in
 /// pi's session-file shape, each after its parent, and the uid of the one it
 /// stands on.
@@ -476,18 +485,20 @@ abstract final class Chats {
     return id;
   }
 
-  /// Sends [text], with [files] attached, and runs until the reply is done.
-  static Future<void> send(String id, String text, {List<String> files = const []}) async {
+  /// Sends [text], with [files] (or pre-validated [prepared]) attached, and
+  /// runs until the reply is done.
+  static Future<void> send(String id, String text, {List<String> files = const [], PreparedAttachments? prepared}) async {
     final chat = await open(id);
     _claim(chat);
-    final (String, List<Map<String, Object?>>) composed;
+    final PreparedAttachments attachments;
     try {
-      composed = await _compose(text, files);
+      attachments = prepared ?? await _prepare(files);
     } catch (_) {
       chat.running.value = false;
       rethrow;
     }
-    final (prompt, images) = composed;
+    final prompt = [...attachments._inlined, text].join('\n\n');
+    final images = attachments._images;
     await _run(chat, () async {
       await _putContext(chat);
       return chat.session.prompt(prompt, images: images.isEmpty ? null : images);
@@ -764,6 +775,7 @@ abstract final class Chats {
 
   static Future<void> trash(String id) async {
     await close(id);
+    ComposerDraft.drop(id);
     final meta = LlmStores.chat.fetch(id);
     if (meta != null) LlmStores.chat.put(meta.copyWith(trashedAt: DateTime.now()));
   }
@@ -944,11 +956,14 @@ abstract final class Chats {
   // ---------------------------------------------------------------------------
   // Attachments
 
-  /// Throws what [send] would for [files], [UnsupportedAttachment] among it.
-  static Future<void> checkAttachments(List<String> files) => _compose('', files);
+  /// Validates and prepares [files] for [send], throwing
+  /// [UnsupportedAttachment] for unsupported files. Pass the result to
+  /// [send]'s `prepared` parameter to avoid reading or encoding files twice.
+  static Future<PreparedAttachments> checkAttachments(List<String> files) => _prepare(files);
 
-  /// The prompt text with text files inlined, and the images as pi parts.
-  static Future<(String, List<Map<String, Object?>>)> _compose(String text, List<String> files) async {
+  /// Reads, validates, and encodes [files] once: text files inlined and images
+  /// as pi parts.
+  static Future<PreparedAttachments> _prepare(List<String> files) async {
     final images = <Map<String, Object?>>[];
     final inlined = <String>[];
     for (final path in files) {
@@ -967,7 +982,7 @@ abstract final class Chats {
         throw UnsupportedAttachment(name);
       }
     }
-    return ([...inlined, text].join('\n\n'), images);
+    return PreparedAttachments._(inlined, images);
   }
 
   static List<Map<String, Object?>> _imagesOf(LlmMessage? m) {

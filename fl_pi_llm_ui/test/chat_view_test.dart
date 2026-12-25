@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_lib/generated/l10n/lib_l10n.dart';
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart';
+import 'package:fl_pi_llm_ui/src/core/composer_draft.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -88,6 +89,12 @@ void main() {
     await Llm.runtime();
   });
 
+  tearDown(() {
+    ComposerDraft.clearAll();
+    Composer.draft.value = null;
+    Composer.draftScope = null;
+  });
+
   tearDownAll(() async {
     await Chats.closeAll();
     await Llm.dispose();
@@ -122,6 +129,21 @@ void main() {
     expect(written(tester), '');
     await composer(a);
     expect(written(tester), 'half a question');
+    // Clearing a draft evicts its static entry instead of retaining empty drafts.
+    await tester.enterText(find.byType(TextField), '');
+    expect(ComposerDraft.storedCount, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('trashing a chat drops its draft', (tester) async {
+    final id = Chats.create();
+    await show(tester, Composer(key: ValueKey(id), chatId: id, onChatCreated: (_) {}));
+    await tester.enterText(find.byType(TextField), 'unsent');
+    expect(ComposerDraft.storedCount, 1);
+    await tester.runAsync(() => Chats.trash(id));
+    await tester.pump();
+    expect(ComposerDraft.storedCount, 0);
+    expect(written(tester), '');
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -136,7 +158,10 @@ void main() {
     Composer.draftScope = 'terminal';
     Composer.draft.value = '```\nerror 5\n```\n\n';
     await composer();
-    expect(written(tester), '```\nerror 5\n```\n\nwhy is this?');
+    final ctrl = tester.widget<TextField>(find.byType(TextField)).controller!;
+    expect(ctrl.text, '```\nerror 5\n```\n\nwhy is this?');
+    expect(ctrl.selection.isValid, isTrue);
+    expect(ctrl.selection.baseOffset, greaterThanOrEqualTo(0));
     await tester.pumpWidget(const SizedBox());
   });
 

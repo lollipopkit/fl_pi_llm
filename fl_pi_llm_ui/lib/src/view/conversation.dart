@@ -107,7 +107,7 @@ class _LlmConversationState extends State<LlmConversation> {
       // the new first, so the end is not left with space under it.
       if (_follows && _scroll.hasClients && _scroll.position.maxScrollExtent <= 0) {
         _anchor = null;
-        _jumpToEnd();
+        _jumpToEnd(force: true);
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _loadingEarlier = false;
