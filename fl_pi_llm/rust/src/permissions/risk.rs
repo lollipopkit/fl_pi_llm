@@ -30,7 +30,12 @@ fn all(patterns: &[&str]) -> Vec<Regex> {
     patterns.iter().map(|p| Regex::new(p).expect("a valid pattern")).collect()
 }
 
-static QUIET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[012]?>>?\s*/dev/null\b").unwrap());
+/// The redirections that write no file: to `/dev/null`, and a descriptor copied
+/// to another (`2>&1`). Anchored at the start of a slice so it is only matched
+/// outside quotes. Each ends at a boundary so it cannot prefix a filename.
+static HARMLESS_REDIRECT_AT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[0-9]*(?:>>?\s*/dev/null|>&\s*(?:[0-9]+|-))(?:$|\s|[;|&<>])").unwrap());
+static LINE_BREAKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\r\n]+").unwrap());
 
 static DESTRUCTIVE: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     all(&[
@@ -54,7 +59,10 @@ static DESTRUCTIVE: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 
 static MUTATING: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     all(&[
-        r"(^|[^<])>>?\s*[^&]",
+        // What is left once the harmless ones are taken out; and a command run
+        // for its output or input.
+        r">",
+        r"[<=]\(",
         r"\|\s*(sudo\s+)?(sh|bash|zsh|fish|python\d*|perl|ruby|node|pwsh|powershell|cmd)\b",
         r"(^|[;&|]\s*)(eval|source)\b|(^|[;&|]\s*)\.\s+",
         r"\$\(|`",
@@ -81,11 +89,8 @@ static MUTATING: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"(^|[;&|]\s*)(sudo\s+)?hostname\s+(--file|--boot|-b\b|-f\s+[^\s;&|-]|[a-z0-9][^\s;&|]*\s*($|[;&|]))",
         r"\bip\s+(-[a-z0-9]+\s+)*(link|addr|address|route|rule|neigh|neighbor|tunnel|tuntap|netns|xfrm|maddr|mroute|vrf|nexthop)\s+(add|del|delete|set|change|replace|flush|append|exec|prepend)\b",
         r"(^|[;&|]\s*)(sudo\s+)?ifconfig\s+[^\s;&|]+\s+(up|down|inet6?|netmask|mtu|hw|add|del|[0-9])",
-        r"(^|[;&|]\s*)(sudo\s+)?route\s+(add|del|delete|change|flush|replace)\b",
+        r"(^|[;&|]\s*)(sudo\s+)?route\s+([^;&|]*\s)?(add|del|delete|change|flush|replace)\b",
         r"\bjournalctl\b[^;&|]*--(vacuum-[a-z]+|rotate|flush|sync|relinquish-var|smart-relinquish-var|setup-keys|update-catalog)",
-        r"\bsort\b[^;&|]*\s(-o|--output)",
-        // sed's `w` command and `w`/`e` flags write and run.
-        r"\bsed\b[^;&|]*(\s(-f|--file)\b|/[a-z0-9]*[we]([\s;'\x22}]|$)|[0-9$;'\x22\s{}]w\s+[^\s'\x22])",
     ])
 });
 
@@ -105,7 +110,8 @@ static READ_ONLY_STARTS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         // or a listing verb. An abbreviated `add`, an option taking a value
         // (`-n ns`), anything else is not known to read.
         r"^ip(\s+-[a-z0-9]+)*\s+[a-z]+(\s+(show|list|ls|lst|sh|s|get|g)\b[^;&|]*)?\s*$",
-        r"^(journalctl|dmesg|systemctl\s+(status|show|is-active|is-enabled|is-failed|cat|list-[a-z-]+|--failed)|service\s+[^\s]+\s+status)\b",
+        r"^(journalctl|dmesg|systemctl\s+(status|show|is-active|is-enabled|is-failed|cat|list-[a-z-]+)|service\s+[^\s]+\s+status)\b",
+        r"^systemctl(\s+--?[a-z-]+(=[^\s]+)?)+\s*$",
         r"^(docker|podman)\s+(ps|images|inspect|logs|stats|info|version|system\s+df|volume\s+(ls|inspect)|image\s+(ls|inspect))\b",
         // Compose's global options (the project, its files, its env file) may
         // come before what it is asked: how an app's own command reads.
@@ -113,7 +119,7 @@ static READ_ONLY_STARTS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"^kubectl\s+(get|describe|logs|api-resources|api-versions|cluster-info|version)\b",
         r"^git\s+(status|diff|log|show|branch|remote|rev-parse|ls-files|ls-tree)\b",
         r"^(apt|apt-cache)\s+(list|show|search|policy)\b",
-        r"^(dpkg\s+-l|dpkg\s+-s|rpm\s+-q)\b",
+        r"^(dpkg\s+-l|dpkg\s+-s|rpm\s+-q[a-z]*)\b",
         r"^(get-[a-z0-9-]+|test-[a-z0-9-]+|select-[a-z0-9-]+|where-object|measure-object|compare-object|tasklist|systeminfo|dir|type)\b",
         // What only shapes output at the end of a pipeline (`| Format-List`);
         // never `Out-File`, which writes, or `ForEach-Object`, which runs code.
@@ -122,85 +128,355 @@ static READ_ONLY_STARTS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 });
 
 static SUDO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^sudo\s+").unwrap());
-static ENV_PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(env\s+)?([a-z_][a-z0-9_]*=[^\s]+\s+)+").unwrap());
-static FD_DUP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d*>&\d+").unwrap());
-static CHAIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&&|\|\||[;\r\n]").unwrap());
-static BACKGROUND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&").unwrap());
+/// Assignments that change how a read speaks. Any other may name what it loads
+/// or runs (`LD_PRELOAD`, `GIT_EXTERNAL_DIFF`), and so does a pager. Values are
+/// restricted to unquoted plain characters and `PAGER=cat` is case-sensitive.
+static ENV_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(env\s+)?(((LANG|LANGUAGE|TZ|LC_[A-Z]+|NO_COLOR|TERM|COLORTERM|COLUMNS|LINES|SYSTEMD_COLORS)=[A-Za-z0-9_.:/@+-]*|(PAGER|GIT_PAGER|SYSTEMD_PAGER)=(cat)?)\s+)+",
+    )
+    .unwrap()
+});
 /// `apt-get -s upgrade` and the like: a simulation, nothing else on the line.
 static SIMULATED_APT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(sudo\s+)?apt(-get)?\s+(-s|--simulate|--dry-run|--just-print|--no-act)(\s+[a-z0-9.:+=_-]+)*\s*$").unwrap()
 });
-static IN_PLACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s(-[a-z]*i|--in-place)").unwrap());
 
 fn read_only_segment(segment: &str) -> bool {
     let s = segment.trim();
     let s = SUDO.replace(s, "");
     let s = ENV_PREFIX.replace(&s, "");
-    // `sed` reads unless it edits in place.
-    if s.starts_with("sed") && IN_PLACE.is_match(&s) {
-        return false;
-    }
-    READ_ONLY_STARTS.iter().any(|p| p.is_match(&s))
+    let known = s.to_lowercase();
+    READ_ONLY_STARTS.iter().any(|p| p.is_match(&known)) && super::reads::only_reads(&s)
 }
 
-static SEPARATOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&&|\|\||\|&|[;|&\r\n]").unwrap());
+/// Remove harmless redirections (`>/dev/null`, `2>&1`, …) only outside quotes
+/// and escapes, so quoted scripts such as `sed` expressions are never mangled.
+fn strip_harmless_redirects(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            let ch = s[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            if b == q {
+                quote = None;
+            } else if b == b'\\' && q == b'"' && i < bytes.len() {
+                let next = s[i..].chars().next().unwrap();
+                out.push(next);
+                i += next.len_utf8();
+            }
+            continue;
+        }
+        match b {
+            b'\'' | b'"' => {
+                quote = Some(b);
+                out.push(b as char);
+                i += 1;
+            }
+            b'\\' => {
+                out.push('\\');
+                i += 1;
+                if i < bytes.len() {
+                    let next = s[i..].chars().next().unwrap();
+                    out.push(next);
+                    i += next.len_utf8();
+                }
+            }
+            _ => {
+                let prev = i.checked_sub(1).map(|p| bytes[p]);
+                let after_redir = matches!(prev, Some(b'<' | b'>'));
+                let digit_ok = !b.is_ascii_digit()
+                    || matches!(prev, None | Some(b' ' | b'\t' | b'\n' | b'\r' | b';' | b'|' | b'&' | b'('));
+                if !after_redir
+                    && digit_ok
+                    && let Some(m) = HARMLESS_REDIRECT_AT.find(&s[i..])
+                {
+                    let matched = m.as_str();
+                    // Keep the trailing boundary character (space / separator) if present.
+                    let trim_end = if matched.ends_with(|c: char| c.is_whitespace() || ";|&<>".contains(c)) {
+                        matched.len() - 1
+                    } else {
+                        matched.len()
+                    };
+                    i += trim_end;
+                    continue;
+                }
+                let ch = s[i..].chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+    }
+    out
+}
+
+/// Split a shell command line into individual pipeline/chain commands while
+/// respecting single quotes, double quotes, and backslash escapes. Returns
+/// `None` for unclosed quotes, subshells, background `&`, ANSI-C `$'...'`,
+/// backslash-newline continuations, or malformed/dangling operators.
+fn split_readonly(s: &str) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut chars = s.chars().peekable();
+    let mut quote: Option<char> = None;
+    let mut pending_operator = false;
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            cur.push(c);
+            if c == q {
+                quote = None;
+            } else if c == '\\' && q == '"' {
+                cur.push(chars.next()?);
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' => {
+                quote = Some(c);
+                cur.push(c);
+                pending_operator = false;
+            }
+            '\\' => match chars.peek().copied() {
+                Some('\n' | '\r') => return None,
+                Some(n) => {
+                    chars.next();
+                    cur.push('\\');
+                    cur.push(n);
+                    pending_operator = false;
+                }
+                None => {
+                    cur.push('\\');
+                    pending_operator = false;
+                }
+            },
+            '$' if chars.peek() == Some(&'\'') => return None,
+            '(' | ')' | '`' => return None,
+            ';' | '\n' | '\r' | '|' | '&' => {
+                let is_binary = match c {
+                    '&' => {
+                        if chars.peek() == Some(&'&') {
+                            chars.next();
+                            true
+                        } else {
+                            return None;
+                        }
+                    }
+                    '|' => {
+                        if matches!(chars.peek(), Some('|' | '&')) {
+                            chars.next();
+                        }
+                        true
+                    }
+                    _ => false,
+                };
+                let part = cur.trim();
+                if part.is_empty() && (is_binary || pending_operator) {
+                    return None;
+                }
+                if !part.is_empty() {
+                    out.push(part.to_string());
+                }
+                cur.clear();
+                pending_operator = is_binary;
+            }
+            _ => {
+                cur.push(c);
+                if !c.is_whitespace() {
+                    pending_operator = false;
+                }
+            }
+        }
+    }
+    if quote.is_some() || pending_operator {
+        return None;
+    }
+    let part = cur.trim();
+    if !part.is_empty() {
+        out.push(part.to_string());
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Strip one leading quote-aware shell assignment (`NAME=VALUE`) from [s],
+/// returning the remainder after trailing whitespace. Returns `None` if [s]
+/// does not begin with a well-formed assignment.
+fn strip_one_assignment(s: &str) -> Option<&str> {
+    let bytes = s.as_bytes();
+    let eq = bytes.iter().position(|&b| b == b'=')?;
+    if eq == 0 || !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_') {
+        return None;
+    }
+    if !bytes[..eq].iter().all(|&b| b.is_ascii_alphanumeric() || b == b'_') {
+        return None;
+    }
+    let advance_char = |idx: usize| -> usize {
+        s[idx..].chars().next().map_or(idx, |ch| idx + ch.len_utf8())
+    };
+    let mut i = eq + 1;
+    while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+        match bytes[i] {
+            b'$' if bytes.get(i + 1) == Some(&b'\'') => {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\'' {
+                    if bytes[i] == b'\\' {
+                        i = advance_char(i + 1);
+                    } else {
+                        i = advance_char(i);
+                    }
+                }
+                if i >= bytes.len() {
+                    return None;
+                }
+                i += 1;
+            }
+            b'\'' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'\'' {
+                    i = advance_char(i);
+                }
+                if i >= bytes.len() {
+                    return None;
+                }
+                i += 1;
+            }
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    if bytes[i] == b'\\' {
+                        i = advance_char(i + 1);
+                    } else {
+                        i = advance_char(i);
+                    }
+                }
+                if i >= bytes.len() {
+                    return None;
+                }
+                i += 1;
+            }
+            b'\\' => {
+                i = advance_char(i + 1);
+            }
+            _ => i = advance_char(i),
+        }
+    }
+    Some(s[i..].trim_start())
+}
+
+/// Strip leading keywords, quote-aware environment assignments, `env` options,
+/// and wrapper commands so destructive payloads hidden behind quoted
+/// assignments (e.g. `LANG="a ls '" rm -rf /srv`) are exposed.
+fn strip_part_wrappers(part: &str) -> String {
+    let mut cur = KEYWORDS.replace(part, "").trim_start().to_string();
+    loop {
+        let before = cur.clone();
+        while let Some(rest) = strip_one_assignment(&cur) {
+            cur = rest.to_string();
+        }
+        if let Some(after_env) = cur.strip_prefix("env").filter(|r| r.starts_with(char::is_whitespace)) {
+            let mut rest = after_env.trim_start();
+            loop {
+                if let Some(next) = strip_one_assignment(rest) {
+                    rest = next;
+                } else if rest.starts_with('-') {
+                    let (flag, tail) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+                    let tail = tail.trim_start();
+                    if matches!(flag, "-u" | "--unset" | "-C" | "--chdir") {
+                        rest = tail.split_once(char::is_whitespace).map_or("", |(_, t)| t.trim_start());
+                    } else {
+                        rest = tail;
+                        if flag == "--" {
+                            break;
+                        }
+                    }
+                } else {
+                    break;
+                }
+            }
+            cur = rest.to_string();
+        }
+        let stripped = super::rules::strip_wrappers(&cur, true);
+        if stripped != cur {
+            cur = stripped;
+        }
+        if cur == before {
+            break;
+        }
+    }
+    cur
+}
+
+static SEPARATOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&&|\|\||\|&|[;|&\r\n(){}`]").unwrap());
+/// What the shell reads before a command.
+static KEYWORDS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*((do|then|else|elif|if|while|until|!|exec|coproc)\s+)*").unwrap());
 static SHELL_C: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"\b(sh|bash|zsh|fish|dash|ash|ksh)\s+-c\s+(?:'([^']*)'|"([^"]*)")"#).unwrap());
+    LazyLock::new(|| Regex::new(r#"\b(sh|bash|zsh|fish|dash|ash|ksh)\s+-[a-z]*c\s+(?:'([^']*)'|"([^"]*)")"#).unwrap());
 
 /// [line]'s commands as they run, where that differs from how they are
-/// written: wrappers off (`env`, `timeout 5`, …), a program named by its path
-/// by its name alone, a shell's `-c` script by itself. Only ever looked at for
+/// written: each by itself, the keyword before it and wrappers off (`then`,
+/// `env`, `timeout 5`, …), a program named by its path by its name alone, a
+/// shell's `-c` script by itself. Only ever looked at for
 /// something worse: what is written is judged too.
 fn unwrapped(line: &str) -> Vec<String> {
     let mut out: Vec<String> = SHELL_C
         .captures_iter(line)
         .filter_map(|c| c.get(2).or_else(|| c.get(3)).map(|m| m.as_str().to_string()))
         .collect();
-    for part in SEPARATOR.split(line) {
-        let bare = super::rules::strip_wrappers(part.trim(), true);
+    let mut push_part = |part: &str| {
+        let bare = strip_part_wrappers(part);
         let named = match bare.split_once(' ') {
             Some((first, rest)) => format!("{} {rest}", first.rsplit('/').next().unwrap_or(first)),
             None => bare.rsplit('/').next().unwrap_or(&bare).to_string(),
         };
-        if named != part.trim() {
+        if !named.is_empty() && named != line && !out.contains(&named) {
             out.push(named);
         }
+    };
+    push_part(line);
+    if let Some(parts) = split_readonly(line) {
+        for part in &parts {
+            push_part(part);
+        }
+    }
+    for part in SEPARATOR.split(line) {
+        push_part(part);
     }
     out
 }
 
 /// What `command` would do, from its shape.
 pub fn classify(command: &str) -> CommandRisk {
-    let normalized = command.trim().to_lowercase();
-    if normalized.is_empty() {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
         return CommandRisk::Caution;
     }
     // Read-only inspection commonly silences expected errors; only these
-    // exact redirections are let through before looking for writes.
-    let normalized = QUIET.replace_all(&normalized, "");
+    // exact redirections outside quotes are let through before looking for writes.
+    let stripped = strip_harmless_redirects(trimmed);
+    let line = LINE_BREAKS.replace_all(&stripped, "; ");
+    let normalized = line.to_lowercase();
 
     if DESTRUCTIVE.iter().any(|p| p.is_match(&normalized)) || unwrapped(&normalized).iter().any(|c| classify(c) == CommandRisk::Destructive) {
         return CommandRisk::Destructive;
     }
-    if SIMULATED_APT.is_match(&normalized) {
+    if SIMULATED_APT.is_match(&normalized) && super::reads::only_reads(&SUDO.replace(&stripped, "")) {
         return CommandRisk::ReadOnly;
     }
     if MUTATING.iter().any(|p| p.is_match(&normalized)) {
         return CommandRisk::Caution;
     }
-    // A chain reads when every command in it does. The writes, redirections,
-    // substitutions and shells above were looked for in the whole line; what
-    // is left is where each command starts. A separator inside quotes splits
-    // too, which can only add starts to check, never hide one. Something sent
-    // to the background (`&`) is not taken apart.
-    let line = FD_DUP.replace_all(&normalized, "");
-    if BACKGROUND.is_match(&line.replace("&&", "")) {
+    // A chain reads when every command in it does, splitting quotes and escapes
+    // faithfully so escaped pipes (`\|`) or quoted scripts cannot be split into
+    // benign-looking fragments.
+    let Some(segments) = split_readonly(&stripped) else {
         return CommandRisk::Unknown;
-    }
-    let commands: Vec<&str> = CHAIN.split(&line).map(str::trim).filter(|c| !c.is_empty()).collect();
-    if !commands.is_empty()
-        && commands.iter().all(|c| c.split('|').all(|s| !s.trim().is_empty() && read_only_segment(s)))
-    {
+    };
+    if !segments.is_empty() && segments.iter().all(|s| read_only_segment(s)) {
         return CommandRisk::ReadOnly;
     }
     CommandRisk::Unknown
@@ -302,6 +578,39 @@ mod tests {
 
     #[test]
     fn a_reads_name_set_to_change_something_is_no_read() {
+        // The option in a cluster, abbreviated, or as another program spells it;
+        // an operand that is an output; a variable that names what to run.
+        for c in [
+            "sed '1e rm -rf /srv/data' /etc/hosts", "sed '1ereboot' f", "sed -n '1!e id' f", "sed e f", "sed '1w/etc/x' f", "sed 's/a/b/'e f",
+            "sed --in-pl s/a/b/ f", "sed -ni p f", "sed 's/a/b/' f -i", "sed \"$x\" f", "sed --expression='1e id' f", "sed -e p -e '1e id' f",
+            "cd /srv/app && git branch -D release", "git branch new", "git branch -f main HEAD~3", "git branch --edit-description", "git branch -m a b",
+            "git remote remove origin", "git remote add x y", "git remote set-url origin x", "git remote update", "git diff --output=/etc/x", "git log --ext-diff",
+            "awk -i inplace '{print}' /etc/nginx/nginx.conf", "awk -f x.awk f", "awk --file=x f", "gawk 1 f", "awk '@load \"x\"' f",
+            "sort -uo /etc/x y", "sort y -o/etc/x", "sort --outp=/etc/x y", "sort --compress-program=x y", "uniq a /etc/b", "uniq -c a /etc/b", "uniq -f 1 a /etc/b",
+            "find / -fprint /etc/x", "find / -name x -fls /etc/x", "find / -ok ls", "dmesg -C", "dmesg -Tc", "dmesg --clear", "dmesg -n 1",
+            "ss -K dst 10.0.0.1", "ss -tK", "ss --kill", "rg --pre 'sh x' y", "less +!id f", "less -o /etc/x f", "file -C -m x",
+            "date -us 12:00", "date --se=12:00", "journalctl --rot", "journalctl --cursor-file=/etc/x", "route change default 10.0.0.1", "ifconfig eth0 promisc",
+            "docker compose config -o /etc/x", "docker compose config --output=/etc/x", "kubectl cluster-info dump --output-directory=/etc/x",
+            "apt list -o Dir::Bin::dpkg=/tmp/x", "rpm -q --pipe id x", "systemctl --failed kill nginx",
+            "cat <(touch /x)", "cat <> /etc/x", "ls >&1x", "ls >/dev/null.d/x",
+            "LD_PRELOAD=/tmp/x.so ls", "GIT_EXTERNAL_DIFF=/tmp/x git diff", "PAGER=/tmp/x systemctl status", "env PATH=/tmp ls",
+            "Get-Service | Where-Object { Stop-Process 1 }", "Get-Process | Select-Object @{N='x';E={[IO.File]::Delete('x')}}",
+        ] {
+            assert_ne!(classify(c), CommandRisk::ReadOnly, "{c}");
+        }
+        for c in [
+            "sed -n -e '10,20p' f", "sed -E 's#(a)#b#gi' f", "sed '/^$/d' f", "sed -n '$p' f", "sed '1,/x/!d' f", "sed -n '/a/,+3p' f",
+            "git branch", "git branch -avv", "git branch --show-current", "git branch --list 'x*'", "git branch --contains HEAD", "git branch -r --sort=-committerdate",
+            "git remote", "git remote -v", "git remote show origin", "git remote get-url origin", "git log --oneline -5", "git diff --stat",
+            "awk '{print $1}' f", "awk -F: '{print $1}' /etc/passwd", "awk -F ':' -v n=1 'NR==n' f", "sort -k2,2nr -t: f", "sort -h", "uniq -c", "uniq -c f", "uniq -f 1 f",
+            "find /var -type f -size +100M -printf '%s %p\\n'", "dmesg -T --level=err,warn", "dmesg -l err", "ss -tulpn", "ss -tnp state established", "rg -n foo src", "less f",
+            "date", "date -d yesterday +%F", "date -u", "date -Iseconds", "date -j -f %s 0 +%F", "journalctl -u x --since today --no-pager", "route -n get default",
+            "systemctl --failed", "systemctl --failed --no-pager", "docker compose config", "kubectl get pods -o yaml", "rpm -qa", "ls > /dev/null", "ls >/dev/null 2>&1", "df -h 2>&1",
+            "LC_ALL=C sort f", "PAGER=cat git log", "SYSTEMD_PAGER= systemctl status x", "TZ=UTC date",
+            "Get-Service | Where-Object { $_.Status -eq 'Running' }", "dir C:\\",
+        ] {
+            assert_eq!(classify(c), CommandRisk::ReadOnly, "{c}");
+        }
         for c in ["date -s '2026-01-01'", "date 010112002026", "hostname newbox", "hostname -F /etc/hostname", "ip link set eth0 down", "ip addr add 10.0.0.2/24 dev eth0", "ip -4 route del default", "ip a add 10.0.0.2/24 dev eth0", "ip l set eth0 down", "ip r del default", "ip -n ns link set eth0 down", "ip netns exec ns rm x", "ifconfig eth0 down", "route add default gw 10.0.0.1", "journalctl --vacuum-size=100M", "journalctl --rotate", "sort -o /etc/x y", "sed -n 'w /tmp/x' f", "sed 's/a/b/w /tmp/x' f", "sed 's/a/id/e' f", "sed -f script.sed f"] {
             assert_ne!(classify(c), CommandRisk::ReadOnly, "{c}");
         }
@@ -324,6 +633,18 @@ mod tests {
                 "mkfs.ext4 /dev/sdb1",
                 "reboot",
                 "ls && rm -rf /",
+                "cd /srv\nrm -rf data",
+                "set -e\nmkfs.ext4 /dev/sdb1",
+                "for d in a b; do rm -rf /srv/$d; done",
+                "if test -d x; then rm -rf x; fi",
+                "if test -d x\nthen :\nelse rm -rf x\nfi",
+                "(rm -rf /srv/x)",
+                "{ rm -rf /srv/x; }",
+                "f() { /bin/rm -rf /srv/x; }; f",
+                "! rm x",
+                "cat <(rm x)",
+                "echo `rm x`",
+                "bash -lc 'rm -rf /srv'",
                 ":(){ :|:& };:",
             ],
             Destructive,
@@ -351,10 +672,84 @@ mod tests {
             ReadOnly,
         );
         assert_eq!(classify("df -h || true_not_here"), Unknown);
-        // A separator in quotes splits too: what follows it is not a known
-        // start, so the line is not called a read.
-        assert_eq!(classify("grep 'a;b' /etc/hosts"), Unknown);
-        check(&["ls; touch x", "cat a; cat $(id)", "ps; kill 1", "ls; ls > /tmp/x"], Caution);
+        // Quoted separators stay inside their command; unclosed quotes are not reads.
+        assert_eq!(classify("grep 'a;b' /etc/hosts"), ReadOnly);
+        assert_eq!(classify("grep 'a;b /etc/hosts"), Unknown);
+        check(&["ls\ntouch x", "ls; touch x", "cat a; cat $(id)", "ps; kill 1", "ls; ls > /tmp/x"], Caution);
+    }
+
+    #[test]
+    fn bypass_pocs_are_never_classified_as_read_only() {
+        // Quoted env assignment hiding a destructive payload.
+        assert_eq!(classify(r#"LANG="a ls '" rm -rf /srv # '"#), Destructive);
+        assert_eq!(classify(r#"LANG="a; ls" rm -rf /srv"#), Destructive);
+        assert_eq!(classify(r#"env FOO="a b" rm -rf /srv"#), Destructive);
+
+        let must_not_read = [
+            // Case-sensitive PAGER and safe unquoted env values.
+            "PAGER=CAT git log",
+            r#"LANG="C" ls"#,
+            // Word.open expansions / ANSI-C quoting across commands.
+            "find / $'-delete'",
+            "find / ${u}-delete",
+            "find /etc/hosts $'-exec' touch /tmp/pwned {} +",
+            "sed -e 's/a/b/' $'-i' /etc/passwd",
+            "sed -e p $'-e' '1e id' /etc/hosts",
+            "sort $'-o' /etc/pwn /etc/hosts",
+            "awk $'-i' inplace '{print}' /etc/passwd",
+            "git diff $'--output=/etc/pwn'",
+            "dmesg $'-C'",
+            "ss $'-K'",
+            "rg $'--pre=sh' x",
+            "less $'+!id' f",
+            "apt list $'-o' Dir::Bin::dpkg=/tmp/x",
+            "rpm -q $'--pipe' sh bash",
+            "docker compose config $'-o' /etc/pwn",
+            "kubectl cluster-info dump $'--output-directory=/etc/pwn'",
+            "journalctl $'--cursor-file=/etc/pwn'",
+            // sed RCE bypasses (quoted redirect mangling & POSIX bracket expressions).
+            "sed -E 's%([%])*% s1=x id #1%e1' /etc/hosts",
+            "sed 's ^ touch\t/tmp/pwned\t#\\>&1 e ' /etc/hosts",
+            "sed -E 's%[]%]%x%e' /etc/hosts",
+            "sed -E 's%[^]%]%x%e' /etc/hosts",
+            "sed -E 's%[[:alpha:]%]%x%e' /etc/hosts",
+            // awk option permutation & escaped pipe smuggling.
+            "awk '{print}' /etc/passwd -i inplace",
+            "awk /etc/hosts -f /tmp/evil.awk",
+            r#"awk 'BEGIN{id="touch /tmp/pwned";print ""'\|id'}' /dev/null"#,
+            r#"awk -v id="touch /tmp/pwned" 'BEGIN{print ""'\|id'}' /dev/null"#,
+            // PowerShell script-block bypasses.
+            r"Get-Service | Where-Object { Out-File -FilePath C:\pwn.txt -InputObject x }",
+            "Get-Process | Where-Object { $_.Kill() }",
+            "Get-Service | Where-Object { iex 'Stop-Computer' }",
+            r"Get-Service | where { ri C:\x }",
+            r"Get-Service | sort { ri C:\x }",
+            "Get-Service | select { $_.Kill() }",
+            // Flag abbreviations & operand checks.
+            "sort --co=sh /etc/hosts",
+            "file --co -m x",
+            "journalctl --cursor-=/etc/pwn",
+            "uniq a -- -output",
+            "uniq -- -in -out",
+            "ifconfig eth0 -arp",
+            "ifconfig eth0 -promisc",
+            "ifconfig eth0 -multicast",
+            "ifconfig eth0 -broadcast",
+            "ifconfig eth0 -allmulti",
+            "ifconfig eth0 -pointopoint",
+            "ifconfig eth0 -trailers",
+            "sudo route -n del get",
+            "rpm -qa --setperms",
+            "rpm -qa --setugids",
+            "rpm -qa --setcaps",
+            "rpm -qa --restore",
+            "rpm -qa --predefine 'x 1'",
+            "apt-get -s -o apt::get::simulate=false -y upgrade",
+            "sudo hostname -v newbox",
+        ];
+        for c in must_not_read {
+            assert_ne!(classify(c), ReadOnly, "{c}");
+        }
     }
 
     #[test]

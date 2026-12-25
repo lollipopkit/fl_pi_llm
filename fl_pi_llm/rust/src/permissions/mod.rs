@@ -22,6 +22,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+mod reads;
 pub mod risk;
 pub use cmd_rules as rules;
 
