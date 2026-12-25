@@ -40,6 +40,13 @@ class _LlmConversationState extends State<LlmConversation> {
   /// wherever the view was.
   String? _lastEntry;
 
+  /// The entry whose block the thread is laid out from. What comes before it
+  /// is laid out upwards, so an earlier page moves nothing that is shown: a
+  /// page starts at a user message, and changes no block after it.
+  String? _anchor;
+
+  static const _center = ValueKey('anchor');
+
   @override
   void initState() {
     super.initState();
@@ -48,7 +55,7 @@ class _LlmConversationState extends State<LlmConversation> {
       final p = _scroll.position;
       // By where it is, however it got there: a drag, a key, the scrollbar.
       _follows = p.pixels >= p.maxScrollExtent - 8;
-      if (p.pixels <= p.viewportDimension) _loadEarlier();
+      _loadEarlier();
     });
     _open.then((c) {
       c.streaming.addListener(_follow);
@@ -56,6 +63,8 @@ class _LlmConversationState extends State<LlmConversation> {
       c.approvals.addListener(_follow);
       _lastEntry = c.entries.value.lastOrNull?.id;
       if (LlmUi.scrollAfterSwitch() || c.entries.value.length < 3) _jumpToEnd(force: true);
+      // A page may be too short to scroll.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadEarlier());
     }, onError: (_) {});
   }
 
@@ -83,19 +92,41 @@ class _LlmConversationState extends State<LlmConversation> {
     if (_follows && LlmUi.scrollBottom()) _jumpToEnd();
   }
 
-  /// Reads the page before what is shown, and keeps what was on screen
-  /// where it was: what is read goes above it.
+  /// A page is being read, or not laid out yet.
+  var _loadingEarlier = false;
+
+  /// Reads the page before what is shown, once near its top.
   void _loadEarlier() {
     final chat = Chats.openOf(widget.chatId);
-    if (chat == null || !chat.hasEarlier.value) return;
-    final extent = _scroll.position.maxScrollExtent;
+    if (chat == null || !chat.hasEarlier.value || _loadingEarlier || !_scroll.hasClients) return;
+    if (_scroll.position.extentBefore > _scroll.position.viewportDimension) return;
+    _loadingEarlier = true;
+    final read = chat.entries.value.length;
     chat.loadEarlier().then((_) {
+      // Nothing to keep in place while all of it is on screen: laid out from
+      // the new first, so the end is not left with space under it.
+      if (_follows && _scroll.hasClients && _scroll.position.maxScrollExtent <= 0) {
+        _anchor = null;
+        _jumpToEnd(force: true);
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!_scroll.hasClients) return;
-        final p = _scroll.position;
-        p.jumpTo(p.pixels + p.maxScrollExtent - extent);
+        _loadingEarlier = false;
+        // Still near the top: a page may be short.
+        if (mounted && chat.entries.value.length > read) _loadEarlier();
       });
-    }, onError: (Object e) => Loggers.app.warning('Read earlier messages of ${widget.chatId}', e));
+    }, onError: (Object e) {
+      _loadingEarlier = false;
+      Loggers.app.warning('Read earlier messages of ${widget.chatId}', e);
+    });
+  }
+
+  /// Which of [blocks] the thread is laid out from: the first there was, for
+  /// as long as it is there.
+  int _anchorOf(List<ThreadBlock> blocks) {
+    final i = blocks.indexWhere((b) => b.entries.any((e) => e.id == _anchor));
+    if (i >= 0) return i;
+    _anchor = blocks.firstOrNull?.entries.first.id;
+    return 0;
   }
 
   /// To the end; unless [force], only while following and not while the
@@ -140,21 +171,22 @@ class _LlmConversationState extends State<LlmConversation> {
             final pending = chat.approvals.value.firstOrNull;
             final lastIsReply = blocks.lastOrNull is ReplyBlock;
             Widget view(int i, ThreadBlock b, [StreamingReply? streaming]) => ThreadBlockView(
-              key: ValueKey(switch (b) {
-                UserBlock(:final entry) || SummaryBlock(:final entry) => entry.id,
-                ReplyBlock(:final entries) => entries.first.id,
-              }),
+              key: ValueKey(b.entries.first.id),
               chat: chat,
               block: b,
               streaming: streaming,
               live: chat.running.value && i == blocks.length - 1,
             );
-            final items = <Widget>[
+            final anchor = _anchorOf(blocks);
+            // From the anchor up.
+            final above = <Widget>[
+              for (var i = anchor - 1; i >= 0; i--) view(i, blocks[i]),
               // Read when scrolled near: see _loadEarlier.
               if (chat.hasEarlier.value)
                 const Center(child: SizedLoading(20, padding: 3, builder: SizedLoading.circularBuilder)),
-              for (final (i, b) in blocks.indexed)
-                if (i < blocks.length - 1) view(i, b),
+            ];
+            final items = <Widget>[
+              for (var i = anchor; i < blocks.length - 1; i++) view(i, blocks[i]),
               // The reply being written continues the last reply, or starts
               // one under the last block.
               chat.streaming.listenVal((streamed) {
@@ -196,18 +228,30 @@ class _LlmConversationState extends State<LlmConversation> {
               builder: (context, cons) {
                 final side = (cons.maxWidth * 0.04).clamp(13.0, 26.0);
                 final pulls = widget.pullDown != null || widget.pullUp != null;
-                final list = ListView.separated(
+                Widget sliver(List<Widget> items, {Key? key, required double top, required double bottom}) =>
+                    SliverPadding(
+                      key: key,
+                      padding: EdgeInsets.fromLTRB(side, top, side, bottom),
+                      sliver: SliverList.separated(
+                        itemCount: items.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 20),
+                        itemBuilder: (_, i) => Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 760),
+                            child: SizedBox(width: double.infinity, child: items[i]),
+                          ),
+                        ),
+                      ),
+                    );
+                final list = CustomScrollView(
                   controller: _scroll,
                   physics: pulls ? PullActions.physics : null,
-                  padding: EdgeInsets.fromLTRB(side, 17, side, 26),
-                  itemCount: items.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 20),
-                  itemBuilder: (_, i) => Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 760),
-                      child: SizedBox(width: double.infinity, child: items[i]),
-                    ),
-                  ),
+                  center: _center,
+                  slivers: [
+                    // Its bottom and the other's top are the space between two.
+                    if (above.isNotEmpty) sliver(above, top: 17, bottom: 3),
+                    sliver(items, key: _center, top: 17, bottom: 26),
+                  ],
                 );
                 if (!pulls) return list;
                 return PullActions(top: widget.pullDown, bottom: widget.pullUp, child: list);

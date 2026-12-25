@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm_ui/src/core/user_input.dart';
 import 'package:fl_pi_llm_ui/src/res/l10n.dart';
@@ -18,32 +20,124 @@ class AskUserCard extends StatefulWidget {
   State<AskUserCard> createState() => _AskUserCardState();
 }
 
-class _AskUserCardState extends State<AskUserCard> {
-  UserInputRequest get _req => widget.pending.request;
+/// What is filled in of a form so far. As long as the form itself: the card is
+/// an item of a list, built again each time it is scrolled back to.
+final class _Filled {
+  _Filled(PendingInput pending) : _req = pending.request {
+    // Wipe secrets and dispose controllers once the form completes — including
+    // when it is cancelled while scrolled off-screen.
+    unawaited(
+      pending.answer.whenComplete(() {
+        clearSecrets();
+        if (_attached == 0) dispose();
+      }),
+    );
+  }
+
+  final UserInputRequest _req;
+
+  static final _of = Expando<_Filled>();
+
+  static _Filled of(PendingInput pending) {
+    final existing = _of[pending];
+    if (existing != null && !existing._disposed) return existing;
+    return _of[pending] = _Filled(pending);
+  }
 
   /// Chosen options' labels, by question id.
-  late final _chosen = {for (final q in _req.questions) q.id: <String>{}};
+  late final chosen = {for (final q in _req.questions) q.id: <String>{}};
 
   /// Whether a question's own answer ("Other") is chosen, and what it says.
-  late final _otherOn = {for (final q in _req.questions) q.id: false};
-  late final _other = {for (final q in _req.questions) q.id: TextEditingController()};
+  late final otherOn = {for (final q in _req.questions) q.id: false};
+  late final other = {for (final q in _req.questions) q.id: TextEditingController()};
 
-  late final _text = <String, TextEditingController>{
+  late final text = <String, TextEditingController>{
     for (final f in _req.fields)
       if (f.type != UserInputType.boolean)
         f.id: TextEditingController(text: f.defaultValue == null ? '' : '${f.defaultValue}'),
   };
-  late final _bool = <String, bool>{
+  late final flags = <String, bool>{
     for (final f in _req.fields)
       if (f.type == UserInputType.boolean) f.id: f.defaultValue == true,
   };
+
+  /// Whether a fields-only form has already requested initial autofocus, so
+  /// scrolling it off-screen and back does not pop the keyboard up again.
+  var autoFocused = false;
+
+  /// Number of currently mounted [_AskUserCardState]s holding these controllers.
+  var _attached = 0;
+  var _disposed = false;
+
+  void attach() => _attached++;
+
+  void detach({required bool done}) {
+    if (_attached > 0) _attached--;
+    if (done && _attached == 0) dispose();
+  }
+
+  void clearSecrets() {
+    if (_disposed) return;
+    for (final f in _req.fields) {
+      if (f.type == UserInputType.secret) text[f.id]?.clear();
+    }
+  }
+
+  void dispose() {
+    if (_disposed) return;
+    clearSecrets();
+    _disposed = true;
+    for (final c in other.values) {
+      c.dispose();
+    }
+    for (final c in text.values) {
+      c.dispose();
+    }
+  }
+}
+
+class _AskUserCardState extends State<AskUserCard> {
+  UserInputRequest get _req => widget.pending.request;
+  late _Filled _filled;
+  var _autoFocusFirst = false;
+
+  Map<String, Set<String>> get _chosen => _filled.chosen;
+  Map<String, bool> get _otherOn => _filled.otherOn;
+  Map<String, TextEditingController> get _other => _filled.other;
+  Map<String, TextEditingController> get _text => _filled.text;
+  Map<String, bool> get _bool => _filled.flags;
   final _errors = <String, String>{};
+
+  /// The question whose own answer was just chosen: its field takes the
+  /// keyboard then, not when it is scrolled back to.
+  String? _writing;
+
+  void _bind(PendingInput pending) {
+    _filled = _Filled.of(pending)..attach();
+    _autoFocusFirst = !_filled.autoFocused && pending.request.questions.isEmpty && pending.request.fields.isNotEmpty;
+    if (_autoFocusFirst) _filled.autoFocused = true;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _bind(widget.pending);
+  }
+
+  @override
+  void didUpdateWidget(covariant AskUserCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pending != widget.pending) {
+      _filled.detach(done: oldWidget.pending.done);
+      _errors.clear();
+      _writing = null;
+      _bind(widget.pending);
+    }
+  }
 
   @override
   void dispose() {
-    for (final c in [..._text.values, ..._other.values]) {
-      c.dispose();
-    }
+    _filled.detach(done: widget.pending.done);
     super.dispose();
   }
 
@@ -63,6 +157,7 @@ class _AskUserCardState extends State<AskUserCard> {
   void _chooseOther(UserQuestion q) => setState(() {
     final on = !_otherOn[q.id]!;
     _otherOn[q.id] = q.multiSelect ? on : true;
+    _writing = q.id;
     if (!q.multiSelect) _chosen[q.id]!.clear();
     _errors.remove(q.id);
   });
@@ -115,7 +210,14 @@ class _AskUserCardState extends State<AskUserCard> {
 
   void _submit() {
     final r = _collect();
-    if (r != null) widget.pending.submit(answers: r.answers, values: r.values);
+    if (r == null) return;
+    _filled.clearSecrets();
+    widget.pending.submit(answers: r.answers, values: r.values);
+  }
+
+  void _cancel() {
+    _filled.clearSecrets();
+    widget.pending.complete(const UserInputCancelled());
   }
 
   @override
@@ -147,7 +249,7 @@ class _AskUserCardState extends State<AskUserCard> {
               Row(
                 children: [
                   Expanded(child: Text(llmL10n.replyWaits, style: UIs.text12Grey)),
-                  Btn.text(text: libL10n.cancel, onTap: () => widget.pending.complete(const UserInputCancelled())),
+                  Btn.text(text: libL10n.cancel, onTap: _cancel),
                   Btn.text(text: _req.submitLabel ?? libL10n.ok, onTap: _submit),
                 ].joinWith(const SizedBox(width: 3)),
               ),
@@ -225,7 +327,7 @@ class _AskUserCardState extends State<AskUserCard> {
         if (_otherOn[q.id]!)
           Padding(
             padding: const EdgeInsets.only(top: 5),
-            child: Input(controller: _other[q.id], autoFocus: true, hint: llmL10n.otherAnswerHint, onSubmitted: (_) => _submit()),
+            child: Input(controller: _other[q.id], autoFocus: _writing == q.id, hint: llmL10n.otherAnswerHint, onSubmitted: (_) => _submit()),
           ),
         _error(q.id),
       ],
@@ -248,7 +350,7 @@ class _AskUserCardState extends State<AskUserCard> {
           controller: _text[f.id],
           label: f.required ? '${f.label} *' : f.label,
           hint: f.placeholder,
-          autoFocus: _req.questions.isEmpty && f == _req.fields.first,
+          autoFocus: _autoFocusFirst && f == _req.fields.first,
           obscureText: f.type == UserInputType.secret,
           maxLines: f.type == UserInputType.multiline ? 6 : 1,
           minLines: f.type == UserInputType.multiline ? 2 : null,
