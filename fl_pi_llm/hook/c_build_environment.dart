@@ -6,7 +6,7 @@ import 'package:code_assets/code_assets.dart';
 /// [outputDirectory]'s `target/`, and `cc` compiles them by absolute path.
 /// QuickJS's `assert`s then embed that path through `__FILE__`, so two builds
 /// of the same commit in different directories ship different libraries.
-/// `--remap-path-prefix` in `rust_build_environment.dart` is rustc's and never
+/// `--remap-path-prefix` in `prebuilt.dart` is rustc's and never
 /// reaches the C compiler.
 ///
 /// Empty for Windows: MSVC has no `-ffile-prefix-map`.
