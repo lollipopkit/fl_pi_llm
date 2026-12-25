@@ -135,7 +135,10 @@ pub(super) fn only_reads(segment: &str) -> bool {
         "date" => date(&args),
         "hostname" => hostname(&args),
         "sort" => !args.short("o") && !args.long(&["--o", "--co"]),
-        "uniq" => operands(&args, &["-f", "-s", "-w"]) <= 1,
+        // Its second operand is written to, and a pattern may be two names.
+        "uniq" => operands(&args, &["-f", "-s", "-w"]) <= 1 && !args.iter().any(|a| a.contains(['*', '?', '['])),
+        // `-v` sets a variable, and bash runs what is in the index of one.
+        "printf" => !args.iter().next().is_some_and(|a| a.starts_with("-v")),
         "find" => !args.has(&["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"]),
         "dmesg" => !args.short("cCDEn") && !args.long(&["--cl", "--cons", "--rea"]),
         "ss" => !args.short("KD") && !args.long(&["--k", "--di"]),

@@ -34,6 +34,10 @@ abstract class ToolFunc {
   /// it to be weighed; null for a tool that runs none.
   String? shellCommand(_Map args) => null;
 
+  /// Whether [shellCommand] is given to PowerShell or cmd.exe, whose quotes are
+  /// not a POSIX shell's: a rule must read the command as they do.
+  bool onWindows(_Map args) => false;
+
   /// Whether "always allow" is offered for it. Off for a tool that no single
   /// answer covers: it asks every time the permissions leave it to the user.
   bool get allowAlways => true;

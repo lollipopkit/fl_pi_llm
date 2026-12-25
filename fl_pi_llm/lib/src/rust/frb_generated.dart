@@ -155,12 +155,16 @@ abstract class RustLibApi extends BaseApi {
 
   String? crateApiPermissionsPermissionsCheck({required String permissions});
 
-  String crateApiPermissionsPermissionsClassify({required String command});
+  String crateApiPermissionsPermissionsClassify({
+    required String command,
+    required bool windows,
+  });
 
   String crateApiPermissionsPermissionsDecide({
     required String permissions,
     required String mode,
     String? command,
+    required bool windows,
     required String claimed,
   });
 
@@ -785,12 +789,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  String crateApiPermissionsPermissionsClassify({required String command}) {
+  String crateApiPermissionsPermissionsClassify({
+    required String command,
+    required bool windows,
+  }) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(command, serializer);
+          sse_encode_bool(windows, serializer);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 20)!;
         },
         codec: SseCodec(
@@ -798,7 +806,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiPermissionsPermissionsClassifyConstMeta,
-        argValues: [command],
+        argValues: [command, windows],
         apiImpl: this,
       ),
     );
@@ -807,7 +815,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiPermissionsPermissionsClassifyConstMeta =>
       const TaskConstMeta(
         debugName: "permissions_classify",
-        argNames: ["command"],
+        argNames: ["command", "windows"],
       );
 
   @override
@@ -815,6 +823,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String permissions,
     required String mode,
     String? command,
+    required bool windows,
     required String claimed,
   }) {
     return handler.executeSync(
@@ -824,6 +833,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(permissions, serializer);
           sse_encode_String(mode, serializer);
           sse_encode_opt_String(command, serializer);
+          sse_encode_bool(windows, serializer);
           sse_encode_String(claimed, serializer);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 21)!;
         },
@@ -832,7 +842,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiPermissionsPermissionsDecideConstMeta,
-        argValues: [permissions, mode, command, claimed],
+        argValues: [permissions, mode, command, windows, claimed],
         apiImpl: this,
       ),
     );
@@ -841,7 +851,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiPermissionsPermissionsDecideConstMeta =>
       const TaskConstMeta(
         debugName: "permissions_decide",
-        argNames: ["permissions", "mode", "command", "claimed"],
+        argNames: ["permissions", "mode", "command", "windows", "claimed"],
       );
 
   @override

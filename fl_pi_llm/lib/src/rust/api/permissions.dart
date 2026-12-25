@@ -6,12 +6,15 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `parse`
+// These functions are ignored because they are not marked as `pub`: `parse`, `shell`
 
 /// What [command] is worth by its shape: `readOnly`, `unknown`, `caution` or
-/// `destructive`.
-String permissionsClassify({required String command}) => RustLib.instance.api
-    .crateApiPermissionsPermissionsClassify(command: command);
+/// `destructive`. [windows]: it is given to PowerShell or cmd.exe.
+String permissionsClassify({required String command, required bool windows}) =>
+    RustLib.instance.api.crateApiPermissionsPermissionsClassify(
+      command: command,
+      windows: windows,
+    );
 
 /// Why [permissions] cannot be stored; none when they can.
 String? permissionsCheck({required String permissions}) => RustLib.instance.api
@@ -26,17 +29,19 @@ String permissionsDefaults({required List<String> environment}) => RustLib
 /// What becomes of a call in [mode], by `decision`: `{decision: run}`,
 /// `{decision: judge}`, `{decision: ask, danger, byRule, allowRule}` or
 /// `{decision: deny, rule, message}`. [command] is the shell command it runs, none for a
-/// tool that runs none; [claimed] `read`, `change` or `danger`, raised to the
-/// command's shape.
+/// tool that runs none, given to PowerShell or cmd.exe when [windows]; [claimed]
+/// `read`, `change` or `danger`, raised to the command's shape.
 String permissionsDecide({
   required String permissions,
   required String mode,
   String? command,
+  required bool windows,
   required String claimed,
 }) => RustLib.instance.api.crateApiPermissionsPermissionsDecide(
   permissions: permissions,
   mode: mode,
   command: command,
+  windows: windows,
   claimed: claimed,
 );
 

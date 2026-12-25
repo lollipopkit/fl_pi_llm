@@ -185,7 +185,9 @@ final class LlmDeny extends LlmDecision {
 /// by: deny, ask and allow rules first; then what is known to read; then the
 /// mode.
 abstract final class LlmPermissionRules {
-  static LlmCommandRisk classify(String command) => switch (rs.permissionsClassify(command: command)) {
+  /// What [command] is worth by its shape; [windows] when PowerShell or cmd.exe
+  /// is given it, which read quotes in their own way.
+  static LlmCommandRisk classify(String command, {bool windows = false}) => switch (rs.permissionsClassify(command: command, windows: windows)) {
     'readOnly' => LlmCommandRisk.readOnly,
     'caution' => LlmCommandRisk.caution,
     'destructive' => LlmCommandRisk.destructive,
@@ -203,16 +205,23 @@ abstract final class LlmPermissionRules {
   }
 
   /// What becomes of a call in [mode]: [command] is the shell command it
-  /// runs, none for a tool that runs none; [claimed] what it is said to do,
-  /// raised to the command's shape.
+  /// runs, none for a tool that runs none, [windows] when PowerShell or cmd.exe
+  /// is given it; [claimed] what it is said to do, raised to the command's shape.
   static LlmDecision decide(
     LlmPermissions p,
     LlmPermissionMode mode, {
     String? command,
+    bool windows = false,
     required LlmEffect claimed,
   }) {
     final j = jsonDecode(
-      rs.permissionsDecide(permissions: jsonEncode(p._toRules()), mode: mode.name, command: command, claimed: claimed.name),
+      rs.permissionsDecide(
+        permissions: jsonEncode(p._toRules()),
+        mode: mode.name,
+        command: command,
+        windows: windows,
+        claimed: claimed.name,
+      ),
     ) as Map;
     return switch (j['decision']) {
       'run' => const LlmRun(),

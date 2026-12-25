@@ -53,12 +53,32 @@ class ChatMarkdown extends StatelessWidget {
       ),
       extensionSet: MarkdownUtils.extensionSet,
       onTapLink: MarkdownUtils.onLinkTap,
+      imageBuilder: _image,
     );
     // One area for the whole body rather than `selectable`, which made each
     // paragraph a `SelectableText` of its own: a selection could not cross
     // from one paragraph or a code block into the next. On every platform: a
     // phone has the same text to copy part of.
     return forCapture ? body : SelectionArea(child: body);
+  }
+
+  /// An image by its name and address, never loaded: text the model read can
+  /// have it write one whose address carries what else it knows, and asking
+  /// for the image would send that.
+  static Widget _image(Uri uri, String? title, String? alt) {
+    final name = alt ?? '';
+    final address = uri.scheme == 'data' ? '' : '$uri';
+    return Text.rich(
+      TextSpan(
+        children: [
+          const WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(padding: EdgeInsets.only(right: 7), child: Icon(Icons.image_outlined, size: 17)),
+          ),
+          TextSpan(text: [name, address].where((s) => s.isNotEmpty).join(' ')),
+        ],
+      ),
+    );
   }
 
   /// The markdown styles a message starts from, from this app's theme.

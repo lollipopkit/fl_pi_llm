@@ -5,18 +5,22 @@
 use flutter_rust_bridge::frb;
 use serde_json::json;
 
-use crate::permissions::{self as p, Decision, Effect, Judgment, Mode, Permissions};
+use crate::permissions::{self as p, Decision, Effect, Judgment, Mode, Permissions, rules::Shell};
 
 fn parse(permissions: &str) -> anyhow::Result<Permissions> {
     Ok(serde_json::from_str(permissions)?)
 }
 
+fn shell(windows: bool) -> Shell {
+    if windows { Shell::Windows } else { Shell::Posix }
+}
+
 /// What [command] is worth by its shape: `readOnly`, `unknown`, `caution` or
-/// `destructive`.
+/// `destructive`. [windows]: it is given to PowerShell or cmd.exe.
 #[frb(sync)]
-pub fn permissions_classify(command: String) -> String {
+pub fn permissions_classify(command: String, windows: bool) -> String {
     use p::risk::CommandRisk::*;
-    match p::risk::classify(&command) {
+    match p::risk::classify(&command, shell(windows)) {
         ReadOnly => "readOnly",
         Unknown => "unknown",
         Caution => "caution",
@@ -43,14 +47,15 @@ pub fn permissions_defaults(environment: Vec<String>) -> String {
 /// What becomes of a call in [mode], by `decision`: `{decision: run}`,
 /// `{decision: judge}`, `{decision: ask, danger, byRule, allowRule}` or
 /// `{decision: deny, rule, message}`. [command] is the shell command it runs, none for a
-/// tool that runs none; [claimed] `read`, `change` or `danger`, raised to the
-/// command's shape.
+/// tool that runs none, given to PowerShell or cmd.exe when [windows]; [claimed]
+/// `read`, `change` or `danger`, raised to the command's shape.
 #[frb(sync)]
-pub fn permissions_decide(permissions: String, mode: String, command: Option<String>, claimed: String) -> anyhow::Result<String> {
+pub fn permissions_decide(permissions: String, mode: String, command: Option<String>, windows: bool, claimed: String) -> anyhow::Result<String> {
     let perms = parse(&permissions)?;
     let claimed = Effect::parse(&claimed);
-    let effect = command.as_deref().map_or(claimed, |c| Effect::of_command(claimed, c));
-    Ok(match p::decide(&perms, Mode::parse(&mode), command.as_deref(), effect, false) {
+    let shell = shell(windows);
+    let effect = command.as_deref().map_or(claimed, |c| Effect::of_command(claimed, c, shell));
+    Ok(match p::decide(&perms, Mode::parse(&mode), command.as_deref(), shell, effect, false) {
         Decision::Deny { rule } => json!({ "decision": "deny", "rule": rule, "message": p::deny_message(&rule) }),
         Decision::Run => json!({ "decision": "run" }),
         Decision::Ask { danger, by_rule, allow_rule } => json!({ "decision": "ask", "danger": danger, "byRule": by_rule, "allowRule": allow_rule }),

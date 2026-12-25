@@ -281,9 +281,10 @@ let api_args = <String>::sse_decode(&mut deserializer);deserializer.end();
                 FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "permissions_classify", port: None, mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync }, move || {
             let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
             let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_command = <String>::sse_decode(&mut deserializer);deserializer.end();
+            let api_command = <String>::sse_decode(&mut deserializer);
+let api_windows = <bool>::sse_decode(&mut deserializer);deserializer.end();
                 transform_result_sse::<_, ()>((move || {
-                     let output_ok = Ok::<_, ()>(crate::api::permissions::permissions_classify(api_command))?;   std::result::Result::Ok(output_ok)
+                     let output_ok = Ok::<_, ()>(crate::api::permissions::permissions_classify(api_command, api_windows))?;   std::result::Result::Ok(output_ok)
                 })()) })
             }fn wire__crate__api__permissions__permissions_decide_impl(ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
                 FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "permissions_decide", port: None, mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync }, move || {
@@ -292,9 +293,10 @@ let api_args = <String>::sse_decode(&mut deserializer);deserializer.end();
             let api_permissions = <String>::sse_decode(&mut deserializer);
 let api_mode = <String>::sse_decode(&mut deserializer);
 let api_command = <Option<String>>::sse_decode(&mut deserializer);
+let api_windows = <bool>::sse_decode(&mut deserializer);
 let api_claimed = <String>::sse_decode(&mut deserializer);deserializer.end();
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>((move || {
-                     let output_ok = crate::api::permissions::permissions_decide(api_permissions, api_mode, api_command, api_claimed)?;   std::result::Result::Ok(output_ok)
+                     let output_ok = crate::api::permissions::permissions_decide(api_permissions, api_mode, api_command, api_windows, api_claimed)?;   std::result::Result::Ok(output_ok)
                 })()) })
             }fn wire__crate__api__permissions__permissions_defaults_impl(ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
                 FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "permissions_defaults", port: None, mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync }, move || {
