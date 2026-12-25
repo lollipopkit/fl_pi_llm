@@ -16,7 +16,7 @@ struct Word {
 fn words(segment: &str) -> Option<Vec<Word>> {
     let mut out = Vec::new();
     let mut word: Option<Word> = None;
-    let mut chars = segment.chars();
+    let mut chars = segment.chars().peekable();
     while let Some(c) = chars.next() {
         if c.is_whitespace() {
             out.extend(word.take());
@@ -24,6 +24,22 @@ fn words(segment: &str) -> Option<Vec<Word>> {
         }
         let word = word.get_or_insert_with(|| Word { text: String::new(), open: false });
         match c {
+            '$' if chars.peek() == Some(&'\'') => {
+                // ANSI-C quoting (`$'...'`): may produce arbitrary bytes/flags.
+                chars.next();
+                word.open = true;
+                loop {
+                    match chars.next()? {
+                        '\'' => break,
+                        '\\' => {
+                            let n = chars.next()?;
+                            word.text.push('\\');
+                            word.text.push(n);
+                        }
+                        c => word.text.push(c),
+                    }
+                }
+            }
             '\'' => loop {
                 match chars.next()? {
                     '\'' => break,
@@ -61,6 +77,10 @@ impl Args {
         self.0.iter().map(|w| w.text.as_str())
     }
 
+    fn any_open(&self) -> bool {
+        self.0.iter().any(|w| w.open)
+    }
+
     /// Whether one of [letters] is among the options of one letter, which may be
     /// written together (`-uo`).
     fn short(&self, letters: &str) -> bool {
@@ -78,44 +98,87 @@ impl Args {
     }
 }
 
+fn is_ps_script_cmd(program: &str) -> bool {
+    program.contains('-')
+        || matches!(program, "where" | "select" | "sort" | "foreach" | "measure" | "compare" | "group" | "%" | "?")
+}
+
 /// Whether [segment], a command known by its name to read, only reads.
 pub(super) fn only_reads(segment: &str) -> bool {
     let Some(mut words) = words(segment) else { return false };
-    if words.is_empty() {
+    if words.is_empty() || words[0].open {
         return false;
     }
     let program = words.remove(0).text.to_lowercase();
     let args = Args(words);
+    // A PowerShell script block legitimately references `$_` / `$PSItem`
+    // inside `{ ... }`, which `script_block_reads` validates token by token.
+    // Every other command rejects any unquoted expansion or ANSI-C quote, as
+    // it could expand into a mutating flag at runtime.
+    if segment.contains('{') && is_ps_script_cmd(&program) {
+        if !script_block_reads(segment) {
+            return false;
+        }
+        return match program.as_str() {
+            "sort" => !args.short("o") && !args.long(&["--o", "--co"]),
+            "where" | "select" | "foreach" | "%" | "?" => false,
+            _ => true,
+        };
+    }
+    if args.any_open() {
+        return false;
+    }
     match program.as_str() {
         "sed" => sed(&args),
         "awk" => awk(&args),
         "git" => git(&args),
         "date" => date(&args),
-        "sort" => !args.short("o") && !args.long(&["--o", "--com"]),
+        "hostname" => hostname(&args),
+        "sort" => !args.short("o") && !args.long(&["--o", "--co"]),
         "uniq" => operands(&args, &["-f", "-s", "-w"]) <= 1,
         "find" => !args.has(&["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"]),
         "dmesg" => !args.short("cCDEn") && !args.long(&["--cl", "--cons", "--rea"]),
         "ss" => !args.short("KD") && !args.long(&["--k", "--di"]),
         "rg" => !args.has(&["--pre", "--hostname-bin"]) && !args.long(&["--pre=", "--hostname-bin="]),
         "less" | "more" => !args.short("oOk") && !args.long(&["+", "--log", "--LOG", "--lesskey"]),
-        "file" => !args.short("C") && !args.long(&["--comp"]),
-        "route" => args.iter().all(|a| a.starts_with('-')) || args.has(&["get"]),
-        "ifconfig" => operands(&args, &[]) <= 1,
+        "file" => !args.short("C") && !args.long(&["--co"]),
+        "route" => route(&args),
+        "ifconfig" => ifconfig(&args),
         "docker" | "podman" => !args.has(&["compose"]) || !args.short("o") && !args.long(&["--output"]),
         "kubectl" => !args.long(&["--output-d"]),
-        "journalctl" => !args.long(&["--rot", "--va", "--fl", "--syn", "--rel", "--sm", "--se", "--up", "--cursor-f"]),
-        "apt" | "apt-cache" => !args.short("oc") && !args.long(&["--opt", "--conf"]),
-        "rpm" => !args.short("ED") && !args.long(&["--pipe", "--eval", "--def", "--load", "--rcfile", "--macros"]),
-        _ => !segment.contains('{') || script_block_reads(&program, segment),
+        "journalctl" => !args.long(&["--rot", "--va", "--fl", "--syn", "--rel", "--sm", "--se", "--up", "--cursor-"]),
+        "apt" | "apt-get" | "apt-cache" => !args.short("oc") && !args.long(&["--opt", "--conf"]),
+        "rpm" => {
+            !args.short("ED")
+                && !args.long(&[
+                    "--pipe",
+                    "--eval",
+                    "--def",
+                    "--pred",
+                    "--load",
+                    "--rcfile",
+                    "--macros",
+                    "--set",
+                    "--rest",
+                    "--initdb",
+                    "--rebuilddb",
+                ])
+        }
+        _ => true,
     }
 }
 
 /// How many words are no option, those in [valued] taking the next.
 fn operands(args: &Args, valued: &[&str]) -> usize {
     let mut n = 0;
+    let mut after_end = false;
     let mut args = args.iter();
     while let Some(a) = args.next() {
-        if valued.contains(&a) {
+        if after_end {
+            n += 1;
+        } else if a == "--" {
+            after_end = true;
+        } else if valued.contains(&a) {
             args.next();
         } else if a == "-" || !a.starts_with('-') {
             n += 1;
@@ -124,30 +187,114 @@ fn operands(args: &Args, valued: &[&str]) -> usize {
     n
 }
 
-/// Its program may not come from a file, nor may anything be loaded; what it
-/// writes or runs is seen in the whole line.
-fn awk(args: &Args) -> bool {
-    let mut args = args.iter();
-    while let Some(a) = args.next() {
-        match a {
-            "-F" | "-v" => _ = args.next(),
-            _ if a.starts_with("-F") || a.starts_with("-v") => {}
-            _ if a.starts_with('-') => return false,
-            program => return !program.contains('@'),
+/// Only read-only query flags and zero operands (an operand sets the hostname).
+fn hostname(args: &Args) -> bool {
+    const LONG: &[&str] = &[
+        "--fqdn",
+        "--long",
+        "--short",
+        "--ip-address",
+        "--all-ip-addresses",
+        "--domain",
+        "--alias",
+        "--all-fqdns",
+        "--nis",
+        "--yp",
+        "--version",
+    ];
+    args.iter().all(|a| {
+        if a.starts_with("--") {
+            LONG.contains(&a)
+        } else if let Some(letters) = a.strip_prefix('-').filter(|l| !l.is_empty()) {
+            letters.chars().all(|c| "fsiIdaAy".contains(c))
+        } else {
+            false
+        }
+    })
+}
+
+/// Only display flags (`-a`, `-s`, `-v`) before an optional single interface name.
+fn ifconfig(args: &Args) -> bool {
+    let mut ifaces = 0;
+    for a in args.iter() {
+        if let Some(letters) = a.strip_prefix('-').filter(|l| !l.is_empty()) {
+            if ifaces > 0 || !letters.chars().all(|c| "asv".contains(c)) {
+                return false;
+            }
+        } else {
+            ifaces += 1;
+            if ifaces > 1 {
+                return false;
+            }
         }
     }
-    false
+    true
+}
+
+/// Only table listing (flags alone) or the `get` subcommand at the subcommand position.
+fn route(args: &Args) -> bool {
+    let mut iter = args.iter();
+    while let Some(a) = iter.next() {
+        match a {
+            "-A" => {
+                if iter.next().is_none() {
+                    return false;
+                }
+            }
+            "--" => return false,
+            _ if a.starts_with('-') => {}
+            sub => return sub == "get",
+        }
+    }
+    true
+}
+
+/// Its program may not come from a file, load extensions, pipe to a shell, or
+/// accept options permuted after the program (GNU awk permutes options).
+fn awk(args: &Args) -> bool {
+    let mut program: Option<&str> = None;
+    let mut after_end = false;
+    let mut iter = args.iter();
+    while let Some(a) = iter.next() {
+        if after_end {
+            program.get_or_insert(a);
+            continue;
+        }
+        if a == "--" {
+            after_end = true;
+            continue;
+        }
+        if program.is_none() {
+            match a {
+                "-F" | "-v" => {
+                    if iter.next().is_none() {
+                        return false;
+                    }
+                }
+                _ if a.starts_with("-F") || a.starts_with("-v") => {}
+                _ if a.starts_with('-') => return false,
+                p => program = Some(p),
+            }
+        } else if a.starts_with('-') && a != "-" {
+            return false;
+        }
+    }
+    program.is_some_and(|p| !p.contains('@') && !p.contains('|') && !p.contains('>') && !p.contains("system"))
 }
 
 /// Any operand but a format sets the clock, unless told not to (`-j`, BSD).
 fn date(args: &Args) -> bool {
     if args.has(&["-j"]) {
-        return true;
+        return !args.short("s") && !args.long(&["--se"]);
     }
     let mut args = args.iter();
     while let Some(a) = args.next() {
         match a {
-            "-d" | "--date" | "-r" | "--reference" | "-f" | "--file" => _ = args.next(),
+            "-d" | "--date" | "-r" | "--reference" | "-f" | "--file" => {
+                if args.next().is_none() {
+                    return false;
+                }
+            }
             "-u" | "--utc" | "--universal" | "-R" => {}
             _ if ["+", "-I", "-d", "-r", "--iso", "--rfc", "--date=", "--reference=", "--file="].iter().any(|p| a.starts_with(p)) => {}
             _ => return false,
@@ -236,8 +383,10 @@ fn sed_script(script: &str) -> bool {
     let mut c = script.chars().peekable();
     let blank = |c: &mut std::iter::Peekable<std::str::Chars>| while c.next_if(|x| x.is_whitespace()).is_some() {};
     let digits = |c: &mut std::iter::Peekable<std::str::Chars>| while c.next_if(char::is_ascii_digit).is_some() {};
-    // Up to [end], a backslash before it making it plain text.
-    fn until(c: &mut std::iter::Peekable<std::str::Chars>, end: char) -> bool {
+
+    // Up to [end] in a literal section (replacement of `s`, halves of `y`),
+    // a backslash before it making it plain text.
+    fn until_literal(c: &mut std::iter::Peekable<std::str::Chars>, end: char) -> bool {
         while let Some(x) = c.next() {
             if x == end {
                 return true;
@@ -248,6 +397,54 @@ fn sed_script(script: &str) -> bool {
         }
         false
     }
+
+    // Consume a POSIX bracket expression after the opening `[` has been read:
+    // handles `[]...]`, `[^]...]`, `[:class:]`, `[.col.]`, `[=eq=]`, where the
+    // delimiter inside `[...]` is literal and does not terminate the pattern.
+    fn skip_bracket(c: &mut std::iter::Peekable<std::str::Chars>, end: char) -> bool {
+        if c.peek() == Some(&'^') {
+            c.next();
+        }
+        // A leading `]` (immediately after `[` or `[^`) is literal.
+        if c.peek() == Some(&']') {
+            c.next();
+        }
+        while let Some(x) = c.next() {
+            match x {
+                ']' => return true,
+                '[' if matches!(c.peek(), Some(':' | '.' | '=')) => {
+                    let kind = c.next().unwrap();
+                    loop {
+                        let Some(ch) = c.next() else { return false };
+                        if ch == kind && c.peek() == Some(&']') {
+                            c.next();
+                            break;
+                        }
+                    }
+                }
+                // Reject ambiguous backslash escapes (`\]`, `\\`, `\<end>`) inside
+                // bracket expressions where POSIX and GNU sed may diverge.
+                '\\' if c.peek().is_some_and(|&ch| ch == ']' || ch == '\\' || ch == end) => return false,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    // Up to [end] in a regex section (address or `s` pattern), respecting both
+    // backslash escapes and POSIX `[...]` bracket expressions.
+    fn until_regex(c: &mut std::iter::Peekable<std::str::Chars>, end: char) -> bool {
+        while let Some(x) = c.next() {
+            if x == end {
+                return true;
+            }
+            if (x == '\\' && c.next().is_none()) || (x == '[' && !skip_bracket(c, end)) {
+                return false;
+            }
+        }
+        false
+    }
+
     loop {
         while c.next_if(|x| x.is_whitespace() || matches!(x, ';' | '}')).is_some() {}
         // Which lines.
@@ -263,7 +460,7 @@ fn sed_script(script: &str) -> bool {
                     if end == Some('\\') {
                         end = c.next();
                     }
-                    if !end.is_some_and(|end| until(&mut c, end)) {
+                    if !end.is_some_and(|end| !matches!(end, '\\' | '\n') && until_regex(&mut c, end)) {
                         return false;
                     }
                     while c.next_if(|x| matches!(x, 'I' | 'M')).is_some() {}
@@ -285,12 +482,18 @@ fn sed_script(script: &str) -> bool {
                 blank(&mut c);
                 digits(&mut c);
             }
-            Some(how @ ('s' | 'y')) => {
-                let Some(end) = c.next() else { return false };
-                if !until(&mut c, end) || !until(&mut c, end) {
+            Some('s') => {
+                let Some(end) = c.next().filter(|&e| !matches!(e, '\\' | '\n')) else { return false };
+                if !until_regex(&mut c, end) || !until_literal(&mut c, end) {
                     return false;
                 }
-                while how == 's' && c.next_if(|x| matches!(x, 'g' | 'p' | 'i' | 'I' | 'm' | 'M' | '0'..='9')).is_some() {}
+                while c.next_if(|x| matches!(x, 'g' | 'p' | 'i' | 'I' | 'm' | 'M' | '0'..='9')).is_some() {}
+            }
+            Some('y') => {
+                let Some(end) = c.next().filter(|&e| !matches!(e, '\\' | '\n')) else { return false };
+                if !until_literal(&mut c, end) || !until_literal(&mut c, end) {
+                    return false;
+                }
             }
             Some(_) => return false,
         }
@@ -300,18 +503,217 @@ fn sed_script(script: &str) -> bool {
     }
 }
 
-/// PowerShell's cmdlets that filter and shape run the code in their braces, which
-/// reads as long as it compares and names only other reads.
-fn script_block_reads(program: &str, segment: &str) -> bool {
-    const READS: &[&str] = &["get", "test", "select", "where", "measure", "compare", "format", "convertto", "group", "sort", "out"];
-    if !program.contains('-') {
-        return true;
+/// PowerShell's cmdlets that filter and shape run the code in their braces.
+/// Only pure filter expressions over `$_` / `$PSItem` (property reads without
+/// method invocations, literals, and comparison/boolean operators) are allowed.
+fn script_block_reads(segment: &str) -> bool {
+    if segment.contains("::") || segment.contains('`') || segment.contains("$(") || segment.contains('&') {
+        return false;
     }
-    let lower = segment.to_lowercase();
-    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    !lower.contains("::")
-        && lower.split(|c| !is_name(c)).filter(|w| w.chars().next().is_some_and(|c| c.is_ascii_alphabetic())).all(|w| match w.split_once('-') {
-            Some((verb, _)) => READS.contains(&verb),
-            None => true,
-        })
+    let mut chars = segment.chars().peekable();
+    let mut saw_block = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => loop {
+                match chars.next() {
+                    Some('\'') if chars.peek() == Some(&'\'') => _ = chars.next(),
+                    Some('\'') => break,
+                    Some(_) => {}
+                    None => return false,
+                }
+            },
+            '"' => loop {
+                match chars.next() {
+                    Some('"') => break,
+                    Some('$' | '`') | None => return false,
+                    Some(_) => {}
+                }
+            },
+            // Outside `{ ... }`, reject any variable/expansion or unmatched `}`.
+            '$' | '}' => return false,
+            '{' => {
+                saw_block = true;
+                let mut block = String::new();
+                let mut quote: Option<char> = None;
+                let mut closed = false;
+                while let Some(bc) = chars.next() {
+                    if let Some(q) = quote {
+                        block.push(bc);
+                        if bc == q {
+                            if q == '\'' && chars.peek() == Some(&'\'') {
+                                block.push(chars.next().unwrap());
+                            } else {
+                                quote = None;
+                            }
+                        }
+                        continue;
+                    }
+                    match bc {
+                        '\'' | '"' => {
+                            quote = Some(bc);
+                            block.push(bc);
+                        }
+                        '{' => return false,
+                        '}' => {
+                            closed = true;
+                            break;
+                        }
+                        _ => block.push(bc),
+                    }
+                }
+                if !closed || quote.is_some() || !ps_expr_reads(&block) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    saw_block
+}
+
+/// Validates a PowerShell `{ ... }` script block strictly as a side-effect-free
+/// filter expression: `$_`/`$PSItem` property access (never method calls),
+/// `$true`/`$false`/`$null`, string/numeric literals, grouping parens, and
+/// comparison/boolean operators. Bare identifiers (cmdlets, aliases like `iex`
+/// or `ri`, external programs) are rejected.
+fn ps_expr_reads(expr: &str) -> bool {
+    const OPS: &[&str] = &[
+        "-eq", "-ne", "-gt", "-ge", "-lt", "-le",
+        "-ceq", "-cne", "-cgt", "-cge", "-clt", "-cle",
+        "-ieq", "-ine", "-igt", "-ige", "-ilt", "-ile",
+        "-like", "-notlike", "-clike", "-cnotlike", "-ilike", "-inotlike",
+        "-match", "-notmatch", "-cmatch", "-cnotmatch", "-imatch", "-inotmatch",
+        "-contains", "-notcontains", "-ccontains", "-cnotcontains", "-icontains", "-inotcontains",
+        "-in", "-notin", "-cin", "-cnotin", "-iin", "-inotin",
+        "-is", "-isnot",
+        "-and", "-or", "-xor", "-not",
+        "-band", "-bor", "-bxor", "-bnot",
+    ];
+    let mut chars = expr.chars().peekable();
+    let mut tokens = 0usize;
+    let mut paren_depth = 0usize;
+    while let Some(&c) = chars.peek() {
+        if c.is_whitespace() {
+            chars.next();
+            continue;
+        }
+        tokens += 1;
+        match c {
+            '\'' => {
+                chars.next();
+                loop {
+                    match chars.next() {
+                        Some('\'') if chars.peek() == Some(&'\'') => _ = chars.next(),
+                        Some('\'') => break,
+                        Some(_) => {}
+                        None => return false,
+                    }
+                }
+            }
+            '"' => {
+                chars.next();
+                loop {
+                    match chars.next() {
+                        Some('"') => break,
+                        Some('$' | '`') | None => return false,
+                        Some(_) => {}
+                    }
+                }
+            }
+            '$' => {
+                chars.next();
+                let mut name = String::new();
+                while let Some(&ch) = chars.peek() {
+                    if ch.is_ascii_alphanumeric() || ch == '_' {
+                        name.push(ch);
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                let lower = name.to_ascii_lowercase();
+                if !matches!(lower.as_str(), "_" | "psitem" | "true" | "false" | "null") {
+                    return false;
+                }
+                // Optional chained `.Property` accesses; reject method calls (`.Kill()`).
+                while chars.peek() == Some(&'.') {
+                    chars.next();
+                    let mut prop = String::new();
+                    while let Some(&ch) = chars.peek() {
+                        if ch.is_ascii_alphanumeric() || ch == '_' {
+                            prop.push(ch);
+                            chars.next();
+                        } else {
+                            break;
+                        }
+                    }
+                    if prop.is_empty() {
+                        return false;
+                    }
+                    let mut look = chars.clone();
+                    while look.peek().is_some_and(|ch| ch.is_whitespace()) {
+                        look.next();
+                    }
+                    if look.peek() == Some(&'(') {
+                        return false;
+                    }
+                }
+            }
+            '-' => {
+                chars.next();
+                if chars.peek().is_some_and(char::is_ascii_alphabetic) {
+                    let mut op = String::from('-');
+                    while let Some(&ch) = chars.peek() {
+                        if ch.is_ascii_alphabetic() {
+                            op.push(ch.to_ascii_lowercase());
+                            chars.next();
+                        } else {
+                            break;
+                        }
+                    }
+                    if !OPS.contains(&op.as_str()) {
+                        return false;
+                    }
+                }
+            }
+            '0'..='9' => {
+                while chars.peek().is_some_and(char::is_ascii_digit) {
+                    chars.next();
+                }
+                if chars.peek() == Some(&'.') {
+                    chars.next();
+                    if !chars.peek().is_some_and(char::is_ascii_digit) {
+                        return false;
+                    }
+                    while chars.peek().is_some_and(char::is_ascii_digit) {
+                        chars.next();
+                    }
+                }
+                // Optional PowerShell size suffix (`KB`, `MB`, `GB`, `TB`, `PB`).
+                let mut suffix = String::new();
+                while chars.peek().is_some_and(char::is_ascii_alphabetic) {
+                    suffix.push(chars.next().unwrap().to_ascii_lowercase());
+                }
+                if !suffix.is_empty() && !matches!(suffix.as_str(), "kb" | "mb" | "gb" | "tb" | "pb") {
+                    return false;
+                }
+            }
+            '(' => {
+                chars.next();
+                paren_depth += 1;
+            }
+            ')' => {
+                chars.next();
+                if paren_depth == 0 {
+                    return false;
+                }
+                paren_depth -= 1;
+            }
+            '!' | '+' | '*' | '/' | '%' | ',' => {
+                chars.next();
+            }
+            _ => return false,
+        }
+    }
+    tokens > 0 && paren_depth == 0
 }
