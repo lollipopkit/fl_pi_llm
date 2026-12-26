@@ -302,22 +302,18 @@ class LlmLocalizationsNl extends LlmLocalizations {
   String get thinkingEffort => 'Denkinspanning';
 
   @override
-  String get providerHeaders => 'Custom headers';
-
-  @override
-  String get providerHeadersTip =>
-      'Optional, sent with model listings and chat requests, such as a header this endpoint requires. Kept with the provider\'s key, and sent only to this endpoint.';
+  String get providerHeaders => 'Aangepaste headers';
 
   @override
   String get providerHeadersInvalid =>
-      'A header needs a name of letters, digits and dashes and a value, and no name may repeat.';
+      'Een header heeft een geldige naam en waarde nodig, en geen enkele naam mag worden herhaald.';
 
   @override
   String get providerHeadersInsecure =>
-      'Headers are refused on a plain http address unless plain HTTP is allowed above.';
+      'Headers worden geweigerd op een onversleuteld http-adres tenzij onversleuteld HTTP hierboven is toegestaan.';
 
   @override
-  String get providerAddHeader => 'Add header';
+  String get providerAddHeader => 'Header toevoegen';
 
   @override
   String get mcpHeaders => 'Headers';

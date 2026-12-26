@@ -3,15 +3,45 @@ final class LlmCredential {
   const LlmCredential(this.json);
 
   /// An API key, with the provider settings pi-ai reads from the environment
-  /// elsewhere — an Azure resource, a Cloudflare account.
-  factory LlmCredential.apiKey(String key, {Map<String, String>? env}) =>
-      LlmCredential({'type': 'api_key', 'key': key, 'env': ?env});
+  /// elsewhere — an Azure resource, a Cloudflare account — and any custom
+  /// request headers sent with model listings and chat requests.
+  factory LlmCredential.apiKey(String key, {Map<String, String>? env, Map<String, String>? headers}) =>
+      LlmCredential({
+        'type': 'api_key',
+        'key': key,
+        if (env != null && env.isNotEmpty) 'env': env,
+        if (headers != null && headers.isNotEmpty) 'headers': headers,
+      });
 
   final Map<String, Object?> json;
 
   String get type => json['type'] as String? ?? 'api_key';
   String? get key => json['key'] as String?;
-  Map<String, String>? get env => (json['env'] as Map?)?.cast<String, String>();
+  Map<String, String>? get env => _stringMap(json['env']);
+  Map<String, String>? get headers => _stringMap(json['headers']);
+
+  /// Sanitised JSON for the JS runtime: strips non-string/empty `env` and
+  /// `headers` entries so malformed stored or synced records cannot leak into
+  /// outbound HTTP requests.
+  Map<String, Object?> toWireJson() {
+    final cleanEnv = env;
+    final cleanHeaders = headers;
+    return {
+      for (final MapEntry(:key, :value) in json.entries)
+        if (key != 'env' && key != 'headers') key: value,
+      'env': ?cleanEnv,
+      'headers': ?cleanHeaders,
+    };
+  }
+
+  static Map<String, String>? _stringMap(Object? raw) {
+    if (raw is! Map) return null;
+    final out = <String, String>{
+      for (final MapEntry(:key, :value) in raw.entries)
+        if (key is String && value is String) key: value,
+    };
+    return out.isEmpty ? null : out;
+  }
 }
 
 /// Where credentials are kept. An app keeps them in the platform's keychain;

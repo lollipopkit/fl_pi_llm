@@ -139,12 +139,7 @@ final class LlmCustomProvider {
     name: j['name'] as String? ?? j['id'] as String,
     api: LlmApi.fromWire(j['api'] as String?) ?? LlmApi.openaiCompletions,
     baseUrl: j['baseUrl'] as String,
-    headers: j['headers'] is Map
-        ? {
-            for (final MapEntry(:key, :value) in (j['headers'] as Map).entries)
-              if (key is String && value is String) key: value,
-          }
-        : null,
+    headers: _nonEmptyStringMap(j['headers']),
     models: (j['models'] as List?)?.cast<String>(),
     allowInsecure: j['allowInsecure'] as bool? ?? false,
   );
@@ -156,27 +151,19 @@ final class LlmCustomProvider {
   /// Including the version segment the API expects, e.g. `.../v1`.
   final String baseUrl;
 
-  /// Extra request headers, sent with model listings and chat requests:
-  /// what an endpoint that requires one (a gateway routing by it, say)
-  /// needs before it answers at all. A value may be a secret, so an app
-  /// keeps it with the provider's key, not in the stored provider.
+  /// Extra request headers for programmatic specs. User-configured headers
+  /// live on [LlmCredential.headers] so they stay with the provider's secrets
+  /// and never enter stored provider records or model list caches.
   final Map<String, String>? headers;
 
-  /// This provider with [headers] in place of its own (null or empty
-  /// keeps them): where an app's stored headers rejoin the spec it
-  /// hands the runtime.
-  LlmCustomProvider withHeaders(Map<String, String>? headers) =>
-      headers == null || headers.isEmpty
-      ? this
-      : LlmCustomProvider(
-          id: id,
-          name: name,
-          api: api,
-          baseUrl: baseUrl,
-          headers: headers,
-          models: models,
-          allowInsecure: allowInsecure,
-        );
+  static Map<String, String>? _nonEmptyStringMap(Object? raw) {
+    if (raw is! Map) return null;
+    final out = <String, String>{
+      for (final MapEntry(:key, :value) in raw.entries)
+        if (key is String && value is String) key: value,
+    };
+    return out.isEmpty ? null : out;
+  }
 
   /// Model ids. An endpoint that [LlmApi.listsModels] adds its own list to
   /// these; for the other APIs they are the only models.
@@ -196,9 +183,9 @@ final class LlmCustomProvider {
     if (models != null) 'models': [for (final m in models!) {'id': m}],
   };
 
-  /// For storage: [models] as plain ids.
+  /// For storage: [models] as plain ids, without runtime-only [headers].
   Map<String, Object?> toStoreJson() => {
-    ...toJson(),
+    ...toJson()..remove('headers'),
     'models': ?models,
     if (allowInsecure) 'allowInsecure': true,
   };

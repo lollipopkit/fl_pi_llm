@@ -288,22 +288,18 @@ class LlmLocalizationsTr extends LlmLocalizations {
   String get thinkingEffort => 'Düşünme düzeyi';
 
   @override
-  String get providerHeaders => 'Custom headers';
-
-  @override
-  String get providerHeadersTip =>
-      'Optional, sent with model listings and chat requests, such as a header this endpoint requires. Kept with the provider\'s key, and sent only to this endpoint.';
+  String get providerHeaders => 'Özel başlıklar';
 
   @override
   String get providerHeadersInvalid =>
-      'A header needs a name of letters, digits and dashes and a value, and no name may repeat.';
+      'Bir başlığın geçerli bir adı ve değeri olmalı ve hiçbir ad tekrar etmemelidir.';
 
   @override
   String get providerHeadersInsecure =>
-      'Headers are refused on a plain http address unless plain HTTP is allowed above.';
+      'Yukarıda düz HTTP\'ye izin verilmedikçe düz http adresinde başlıklar reddedilir.';
 
   @override
-  String get providerAddHeader => 'Add header';
+  String get providerAddHeader => 'Başlık ekle';
 
   @override
   String get mcpHeaders => 'Başlıklar';

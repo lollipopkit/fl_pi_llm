@@ -303,22 +303,17 @@ class LlmLocalizationsKo extends LlmLocalizations {
   String get thinkingEffort => 'Thinking 강도';
 
   @override
-  String get providerHeaders => 'Custom headers';
+  String get providerHeaders => '사용자 지정 헤더';
 
   @override
-  String get providerHeadersTip =>
-      'Optional, sent with model listings and chat requests, such as a header this endpoint requires. Kept with the provider\'s key, and sent only to this endpoint.';
-
-  @override
-  String get providerHeadersInvalid =>
-      'A header needs a name of letters, digits and dashes and a value, and no name may repeat.';
+  String get providerHeadersInvalid => '헤더에는 유효한 이름과 값이 필요하며 이름은 중복될 수 없습니다.';
 
   @override
   String get providerHeadersInsecure =>
-      'Headers are refused on a plain http address unless plain HTTP is allowed above.';
+      '위에서 일반 HTTP를 허용하지 않으면 일반 http 주소에 헤더를 사용할 수 없습니다.';
 
   @override
-  String get providerAddHeader => 'Add header';
+  String get providerAddHeader => '헤더 추가';
 
   @override
   String get mcpHeaders => 'Headers';

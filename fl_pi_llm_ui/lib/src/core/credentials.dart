@@ -17,40 +17,6 @@ final class StoreCredentials implements LlmCredentials {
 
   static String _signIn(String providerId) => '$providerId${LlmCredentialStore.oauthSuffix}';
 
-  static String _headersKey(String providerId) => '$providerId${LlmCredentialStore.headersSuffix}';
-
-  /// The custom request headers kept for [providerId], beside its key.
-  static Map<String, String> headersOf(String providerId) {
-    final raw = _store.get<Object>(_headersKey(providerId));
-    if (raw is! Map) return const {};
-    return {
-      for (final MapEntry(:key, :value) in raw.entries)
-        if (key is String && value is String) key: value,
-    };
-  }
-
-  /// Keeps [headers] for [providerId] beside its key, or drops them when
-  /// there are none, returning whether they are kept.
-  ///
-  /// Headers live in the Sqlite credential store, not in whatever
-  /// [LlmCredentials] a host injects into `Llm.init`: such a host must
-  /// still open the Sqlite store, and accept that headers are read live
-  /// from beside the key (see [headersOf]) rather than through its own
-  /// credential implementation.
-  ///
-  /// Keeping the headers already there, and dropping headers there are
-  /// none of, write nothing, so neither notifies a watcher into applying
-  /// the providers again for no change.
-  static bool setHeaders(String providerId, Map<String, String> headers) {
-    final key = _headersKey(providerId);
-    if (headers.isEmpty) {
-      return _store.get<Object>(key) == null ? true : _store.remove(key);
-    }
-    final existing = headersOf(providerId);
-    if (existing.length == headers.length && headers.entries.every((e) => existing[e.key] == e.value)) return true;
-    return _store.set(key, headers);
-  }
-
   @override
   Future<LlmCredential?> read(String providerId) async {
     final raw = _store.get<Object>(_signIn(providerId)) ?? _store.get<Object>(providerId);
@@ -61,12 +27,7 @@ final class StoreCredentials implements LlmCredentials {
   @override
   Future<List<String>> list() async => {
     for (final k in _store.keys())
-      if (k.endsWith(LlmCredentialStore.oauthSuffix))
-        k.substring(0, k.length - LlmCredentialStore.oauthSuffix.length)
-      else if (k.endsWith(LlmCredentialStore.headersSuffix))
-        k.substring(0, k.length - LlmCredentialStore.headersSuffix.length)
-      else
-        k,
+      k.endsWith(LlmCredentialStore.oauthSuffix) ? k.substring(0, k.length - LlmCredentialStore.oauthSuffix.length) : k,
   }.toList();
 
   /// An API key under the provider's id, anything else as this device's
@@ -85,7 +46,6 @@ final class StoreCredentials implements LlmCredentials {
     SqliteStore.transact(() {
       _store.remove(providerId);
       _store.remove(_signIn(providerId));
-      _store.remove(_headersKey(providerId));
     });
   }
 
@@ -128,9 +88,9 @@ final class StoreCredentials implements LlmCredentials {
   /// it, so what is moved in counts as no device's edit and loses to any
   /// made since.
   /// TODO: remove with [adoptKeychain].
-  static bool Function(SqliteStore store, String key, Object value) adopt = _set;
+  static void Function(SqliteStore store, String key, Object value) adopt = _set;
 
-  static bool _set(SqliteStore store, String key, Object value) => store.set(key, value);
+  static void _set(SqliteStore store, String key, Object value) => store.set(key, value);
 
   static const _adopted = PrefPropDefault('llm_credentials_adopted', false, updateLastUpdateTsOnSetProp: false);
 

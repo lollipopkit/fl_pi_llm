@@ -296,22 +296,18 @@ class LlmLocalizationsUk extends LlmLocalizations {
   String get thinkingEffort => 'Глибина міркувань';
 
   @override
-  String get providerHeaders => 'Custom headers';
-
-  @override
-  String get providerHeadersTip =>
-      'Optional, sent with model listings and chat requests, such as a header this endpoint requires. Kept with the provider\'s key, and sent only to this endpoint.';
+  String get providerHeaders => 'Власні заголовки';
 
   @override
   String get providerHeadersInvalid =>
-      'A header needs a name of letters, digits and dashes and a value, and no name may repeat.';
+      'Заголовку потрібні коректні назва та значення, і назви не можуть повторюватися.';
 
   @override
   String get providerHeadersInsecure =>
-      'Headers are refused on a plain http address unless plain HTTP is allowed above.';
+      'Заголовки відхиляються для незашифрованої http-адреси, якщо вище не дозволено звичайний HTTP.';
 
   @override
-  String get providerAddHeader => 'Add header';
+  String get providerAddHeader => 'Додати заголовок';
 
   @override
   String get mcpHeaders => 'Заголовки';

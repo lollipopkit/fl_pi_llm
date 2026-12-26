@@ -1,6 +1,5 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm/fl_pi_llm.dart';
-import 'package:fl_pi_llm_ui/src/store/llm_credential.dart';
 
 /// Which models to use, and the providers the user added. Keys are not here:
 /// they are in [LlmCredentialStore].
@@ -39,53 +38,9 @@ final class LlmStore extends SqliteStore {
     return raw is Map ? LlmCustomProvider.fromJson(raw.cast<String, Object?>()) : null;
   }
 
-  /// What is stored for a provider: everything but its headers, whose
-  /// values may be secrets. They are kept in the credential store (see
-  /// `StoreCredentials.setHeaders`) and rejoined when the providers are
-  /// handed to the runtime.
-  void putCustomProvider(LlmCustomProvider provider) =>
-      set('$_providerPrefix${provider.id}', provider.toStoreJson()..remove('headers'));
-
-  /// Moves the headers builds before kept in a provider's record into the
-  /// credential store, and rewrites the record without them: as [adopt]
-  /// writes, so the rewrite counts as no device's edit. A headers entry
-  /// already in the credential store (a later edit, or a tombstone the
-  /// host's sync recorder keeps) is not overwritten. An empty headers map
-  /// is simply stripped. Idempotent: a rewritten record holds none. Also
-  /// takes a record an older device sends.
-  void migrateProviderHeaders(
-    bool Function(SqliteStore store, String key, Object value) adopt,
-    SqliteStore credentialStore,
-  ) {
-    SqliteStore.transact(() {
-      for (final k in keys()) {
-        if (!k.startsWith(_providerPrefix)) continue;
-        try {
-          final raw = get<Object>(k);
-          if (raw is! Map || !raw.containsKey('headers')) continue;
-          // Materialised, so a non-string name or value throws here and is
-          // reported below instead of slipping into the credential store.
-          final headers = (raw['headers'] as Map?)?.cast<String, String>();
-          final migrated = headers == null ? null : Map<String, String>.from(headers);
-          if (migrated != null && migrated.isNotEmpty) {
-            final id = k.substring(_providerPrefix.length);
-            final key = '$id${LlmCredentialStore.headersSuffix}';
-            if (credentialStore.get<Object>(key) == null && !adopt(credentialStore, key, migrated)) {
-              // Not kept beside the key: leave the record's copy as the
-              // only one, and try again on the next pass.
-              Loggers.app.warning('Adopt headers of provider $k failed; left in its record');
-              continue;
-            }
-          }
-          set(k, ({...raw}..remove('headers')).cast<String, Object?>(), updateLastUpdateTsOnSet: false);
-        } catch (e) {
-          // One unreadable record (non-string header values, say) must not
-          // abort the rest of the migration.
-          Loggers.app.warning('Migrate headers of provider $k', e);
-        }
-      }
-    });
-  }
+  /// What is stored for a provider: everything but its custom request headers,
+  /// which live on [LlmCredential.headers] beside its key.
+  void putCustomProvider(LlmCustomProvider provider) => set('$_providerPrefix${provider.id}', provider.toStoreJson());
 
   void removeCustomProvider(String id) => remove('$_providerPrefix$id');
 

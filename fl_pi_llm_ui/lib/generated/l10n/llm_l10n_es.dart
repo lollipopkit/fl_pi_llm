@@ -301,22 +301,18 @@ class LlmLocalizationsEs extends LlmLocalizations {
   String get thinkingEffort => 'Esfuerzo de razonamiento';
 
   @override
-  String get providerHeaders => 'Custom headers';
-
-  @override
-  String get providerHeadersTip =>
-      'Optional, sent with model listings and chat requests, such as a header this endpoint requires. Kept with the provider\'s key, and sent only to this endpoint.';
+  String get providerHeaders => 'Encabezados personalizados';
 
   @override
   String get providerHeadersInvalid =>
-      'A header needs a name of letters, digits and dashes and a value, and no name may repeat.';
+      'Un encabezado necesita un nombre y un valor válidos, y ningún nombre puede repetirse.';
 
   @override
   String get providerHeadersInsecure =>
-      'Headers are refused on a plain http address unless plain HTTP is allowed above.';
+      'Los encabezados se rechazan en una dirección http sin cifrar a menos que arriba se permita HTTP sin cifrar.';
 
   @override
-  String get providerAddHeader => 'Add header';
+  String get providerAddHeader => 'Añadir encabezado';
 
   @override
   String get mcpHeaders => 'Encabezados';

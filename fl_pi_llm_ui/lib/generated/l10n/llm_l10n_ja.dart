@@ -285,22 +285,17 @@ class LlmLocalizationsJa extends LlmLocalizations {
   String get thinkingEffort => '思考レベル';
 
   @override
-  String get providerHeaders => 'Custom headers';
+  String get providerHeaders => 'カスタムヘッダー';
 
   @override
-  String get providerHeadersTip =>
-      'Optional, sent with model listings and chat requests, such as a header this endpoint requires. Kept with the provider\'s key, and sent only to this endpoint.';
-
-  @override
-  String get providerHeadersInvalid =>
-      'A header needs a name of letters, digits and dashes and a value, and no name may repeat.';
+  String get providerHeadersInvalid => 'ヘッダーには有効な名前と値が必要で、名前は重複できません。';
 
   @override
   String get providerHeadersInsecure =>
-      'Headers are refused on a plain http address unless plain HTTP is allowed above.';
+      '上で平文の HTTP を許可しない限り、平文の http アドレスにはヘッダーを送信できません。';
 
   @override
-  String get providerAddHeader => 'Add header';
+  String get providerAddHeader => 'ヘッダーを追加';
 
   @override
   String get mcpHeaders => 'ヘッダー';

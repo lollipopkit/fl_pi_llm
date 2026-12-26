@@ -307,22 +307,18 @@ class LlmLocalizationsIt extends LlmLocalizations {
   String get thinkingEffort => 'Intensità del ragionamento';
 
   @override
-  String get providerHeaders => 'Custom headers';
-
-  @override
-  String get providerHeadersTip =>
-      'Optional, sent with model listings and chat requests, such as a header this endpoint requires. Kept with the provider\'s key, and sent only to this endpoint.';
+  String get providerHeaders => 'Intestazioni personalizzate';
 
   @override
   String get providerHeadersInvalid =>
-      'A header needs a name of letters, digits and dashes and a value, and no name may repeat.';
+      'Un\'intestazione deve avere un nome e un valore validi e nessun nome può ripetersi.';
 
   @override
   String get providerHeadersInsecure =>
-      'Headers are refused on a plain http address unless plain HTTP is allowed above.';
+      'Le intestazioni vengono rifiutate su un indirizzo http non crittografato a meno che HTTP non crittografato non sia consentito sopra.';
 
   @override
-  String get providerAddHeader => 'Add header';
+  String get providerAddHeader => 'Aggiungi intestazione';
 
   @override
   String get mcpHeaders => 'Intestazioni';

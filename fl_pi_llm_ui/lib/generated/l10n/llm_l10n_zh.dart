@@ -286,11 +286,7 @@ class LlmLocalizationsZh extends LlmLocalizations {
   String get providerHeaders => '自定义请求头';
 
   @override
-  String get providerHeadersTip =>
-      '可选，随模型列表与聊天请求一起发送，例如该端点要求的请求头。与该提供商的 API Key 一起保存，只发送给这个端点。';
-
-  @override
-  String get providerHeadersInvalid => '请求头需要名称和值，名称只能包含字母、数字和连字符，且名称不能重复。';
+  String get providerHeadersInvalid => '请求头需要有效的名称和值，且名称不能重复。';
 
   @override
   String get providerHeadersInsecure => '未允许明文 HTTP 时，请求头不能用于明文 http 地址。';
@@ -827,6 +823,18 @@ class LlmLocalizationsZhTw extends LlmLocalizationsZh {
 
   @override
   String get thinkingEffort => '思考強度';
+
+  @override
+  String get providerHeaders => '自訂請求標頭';
+
+  @override
+  String get providerHeadersInvalid => '請求標頭需要有效的名稱和值，且名稱不能重複。';
+
+  @override
+  String get providerHeadersInsecure => '未允許明文 HTTP 時，請求標頭不能用於明文 http 位址。';
+
+  @override
+  String get providerAddHeader => '新增請求標頭';
 
   @override
   String get mcpHeaders => '請求標頭';

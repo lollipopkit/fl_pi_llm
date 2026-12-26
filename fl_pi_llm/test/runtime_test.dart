@@ -300,7 +300,7 @@ void main() {
 
   test('info', () async {
     final info = await llm.info();
-    expect(info['piDurable'], '1.10.0');
+    expect(info['piDurable'], '1.12.0');
     expect(info['apis'], contains('anthropic-messages'));
   });
 
@@ -815,20 +815,72 @@ void main() {
     expect(m.models, isEmpty);
   });
 
-  test('custom headers ride on listing, probing and chat requests', () async {
-    final headed = mockProvider(server).withHeaders(const {'X-Custom': 'yes'});
-    await llm.setCustomProviders([headed]);
+  test('credential custom headers ride on listing, probing and chat requests', () async {
+    addTearDown(() => credentials.write('mock', LlmCredential.apiKey('sk-test')));
+    await credentials.write(
+      'mock',
+      LlmCredential.apiKey('sk-test', headers: const {'X-Custom': 'yes'}),
+    );
+    await llm.setCustomProviders([mockProvider(server)]);
     expect(await llm.refreshModels(providers: ['mock'], force: true), isEmpty);
     expect(server.customHeaders.last, 'yes', reason: 'the model listing carried it');
+    expect(server.authHeaders.last, 'Bearer sk-test');
 
     final s = await llm.openSession(id: 'headed', model: mock);
     expect((await s.prompt('hi')).status, 'completed');
     expect(server.customHeaders.last, 'yes', reason: 'the chat request carried it');
+    expect(server.authHeaders.last, 'Bearer sk-test');
+
+    // Updating credential headers takes effect on the next request without
+    // re-registering the provider.
+    await credentials.write(
+      'mock',
+      LlmCredential.apiKey('sk-test', headers: const {'X-Custom': 'updated', 'Authorization': 'Custom tok'}),
+    );
+    expect(await llm.refreshModels(providers: ['mock'], force: true), isEmpty);
+    expect(server.customHeaders.last, 'updated');
+    expect(
+      server.authHeaders.last,
+      'Custom tok',
+      reason: 'case-insensitive custom Authorization overrides default Bearer rather than concatenating',
+    );
+    expect((await s.prompt('hi again')).status, 'completed');
+    expect(server.customHeaders.last, 'updated');
+    expect(server.authHeaders.last, 'Custom tok');
+    // credential.headers takes precedence over spec.headers identically on
+    // both listing and chat requests, and malformed non-string entries are
+    // stripped before reaching JS.
+    await llm.setCustomProviders([
+      LlmCustomProvider(
+        id: 'mock',
+        name: 'Mock',
+        api: LlmApi.openaiCompletions,
+        baseUrl: server.baseUrl,
+        headers: const {'x-custom': 'from-spec'},
+        models: const ['mock'],
+      ),
+    ]);
+    await credentials.write(
+      'mock',
+      const LlmCredential({
+        'type': 'api_key',
+        'key': 'sk-test',
+        'headers': {'X-Custom': 'from-cred', 'X-Bad': 42, 'X-Null': null},
+      }),
+    );
+    expect(await llm.refreshModels(providers: ['mock'], force: true), isEmpty);
+    expect(server.customHeaders.last, 'from-cred', reason: 'credential wins over spec on listing');
+    expect((await s.prompt('hi third')).status, 'completed');
+    expect(server.customHeaders.last, 'from-cred', reason: 'credential wins over spec on chat');
     await s.close();
 
-    final listed = await llm.listModels(headed, credential: LlmCredential.apiKey('sk-probe'));
+    final listed = await llm.listModels(
+      mockProvider(server),
+      credential: LlmCredential.apiKey('sk-probe', headers: const {'X-Custom': 'probe', 'Authorization': 'Custom p'}),
+    );
     expect(listed, isNotEmpty);
-    expect(server.customHeaders.last, 'yes', reason: 'the probe carried it');
+    expect(server.customHeaders.last, 'probe', reason: 'the probe carried it');
+    expect(server.authHeaders.last, 'Custom p');
   });
 
   test('an endpoint being set up lists its models without being registered', () async {

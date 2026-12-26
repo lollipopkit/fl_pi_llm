@@ -89,11 +89,11 @@ final class SettingsGroup extends StatelessWidget {
   /// Under the card: the group's actions.
   final Widget? footer;
 
-  /// Cards in [header] and [footer] — a field is one — as wide as the rows'
-  /// card between them. That card has no margin; a field kept the theme's,
-  /// and stood inset from it by the sides. The top and bottom stay, as the gap
-  /// between fields.
-  static Widget _aligned(BuildContext context, Widget child) {
+  /// Cards in [header], [footer], or standalone section cards — a field or
+  /// expandable tile is one — as wide as the rows' card between them. That
+  /// card has no margin; a field kept the theme's, and stood inset from it
+  /// by the sides. The top and bottom stay, as the gap between fields.
+  static Widget align(BuildContext context, Widget child) {
     final theme = CardTheme.of(context);
     // `Card`'s own default when the theme has none.
     final margin = (theme.margin ?? const EdgeInsets.all(4)).resolve(Directionality.of(context));
@@ -110,13 +110,13 @@ final class SettingsGroup extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (title case final title?) GroupTitle(title),
-        if (header case final header?) _aligned(context, header),
+        if (header case final header?) align(context, header),
         if (rows.isNotEmpty)
           CardX(
             margin: EdgeInsets.zero,
             child: Column(mainAxisSize: MainAxisSize.min, children: rows.joinWith(line, false)),
           ),
-        if (footer case final footer?) _aligned(context, footer),
+        if (footer case final footer?) align(context, footer),
       ].joinWith(UIs.height7),
     );
   }

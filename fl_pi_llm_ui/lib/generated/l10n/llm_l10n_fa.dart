@@ -307,22 +307,18 @@ class LlmLocalizationsFa extends LlmLocalizations {
   String get thinkingEffort => 'میزان تفکر';
 
   @override
-  String get providerHeaders => 'Custom headers';
-
-  @override
-  String get providerHeadersTip =>
-      'Optional, sent with model listings and chat requests, such as a header this endpoint requires. Kept with the provider\'s key, and sent only to this endpoint.';
+  String get providerHeaders => 'هدرهای سفارشی';
 
   @override
   String get providerHeadersInvalid =>
-      'A header needs a name of letters, digits and dashes and a value, and no name may repeat.';
+      'هر هدر به نام و مقدار معتبر نیاز دارد و هیچ نامی نباید تکراری باشد.';
 
   @override
   String get providerHeadersInsecure =>
-      'Headers are refused on a plain http address unless plain HTTP is allowed above.';
+      'تا زمانی که HTTP ساده در بالا مجاز نشود، هدرها در نشانی http ساده پذیرفته نمی‌شوند.';
 
   @override
-  String get providerAddHeader => 'Add header';
+  String get providerAddHeader => 'افزودن هدر';
 
   @override
   String get mcpHeaders => 'هدرها';

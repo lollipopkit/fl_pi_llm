@@ -33,7 +33,7 @@ void main() {
     expect(allowed('file:///etc/passwd'), isFalse);
   });
 
-  test('a custom provider drops non-string header values', () {
+  test('a custom provider drops non-string header values and never stores headers', () {
     final p = LlmCustomProvider.fromJson({
       'id': 'x',
       'name': 'x',
@@ -41,6 +41,38 @@ void main() {
       'headers': {'X-Good': 'v', 'X-Bad': 42},
     });
     expect(p.headers, {'X-Good': 'v'});
+    expect(p.toStoreJson().containsKey('headers'), isFalse);
+
+    final empty = LlmCustomProvider.fromJson({
+      'id': 'y',
+      'name': 'y',
+      'baseUrl': 'https://y.example/v1',
+      'headers': <String, Object?>{},
+    });
+    expect(empty.headers, isNull);
+    expect(empty.toJson().containsKey('headers'), isFalse);
+  });
+
+  test('a credential carries custom headers and drops malformed entries', () {
+    final c = LlmCredential.apiKey('sk-1', headers: const {'X-Custom': 'v'});
+    expect(c.headers, {'X-Custom': 'v'});
+
+    final empty = LlmCredential.apiKey('sk-1', headers: const {});
+    expect(empty.headers, isNull);
+    expect(empty.json.containsKey('headers'), isFalse);
+
+    const malformed = LlmCredential({
+      'type': 'api_key',
+      'key': 'sk-1',
+      'headers': {'X-Good': 'v', 'X-Bad': 42, 'X-Null': null},
+      'env': 'not-a-map',
+    });
+    expect(malformed.headers, {'X-Good': 'v'});
+    expect(malformed.toWireJson(), {
+      'type': 'api_key',
+      'key': 'sk-1',
+      'headers': {'X-Good': 'v'},
+    });
   });
 
   test('a provider keeps the allowance through storage', () {

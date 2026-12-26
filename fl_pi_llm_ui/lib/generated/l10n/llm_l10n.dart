@@ -616,16 +616,10 @@ abstract class LlmLocalizations {
   /// **'Custom headers'**
   String get providerHeaders;
 
-  /// No description provided for @providerHeadersTip.
-  ///
-  /// In en, this message translates to:
-  /// **'Optional, sent with model listings and chat requests, such as a header this endpoint requires. Kept with the provider\'s key, and sent only to this endpoint.'**
-  String get providerHeadersTip;
-
   /// No description provided for @providerHeadersInvalid.
   ///
   /// In en, this message translates to:
-  /// **'A header needs a name of letters, digits and dashes and a value, and no name may repeat.'**
+  /// **'A header needs a valid name and value, and no name may repeat.'**
   String get providerHeadersInvalid;
 
   /// No description provided for @providerHeadersInsecure.

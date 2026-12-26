@@ -310,12 +310,8 @@ class LlmLocalizationsEn extends LlmLocalizations {
   String get providerHeaders => 'Custom headers';
 
   @override
-  String get providerHeadersTip =>
-      'Optional, sent with model listings and chat requests, such as a header this endpoint requires. Kept with the provider\'s key, and sent only to this endpoint.';
-
-  @override
   String get providerHeadersInvalid =>
-      'A header needs a name of letters, digits and dashes and a value, and no name may repeat.';
+      'A header needs a valid name and value, and no name may repeat.';
 
   @override
   String get providerHeadersInsecure =>

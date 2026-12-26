@@ -13,7 +13,6 @@ import 'package:fl_pi_llm_ui/src/core/session_store.dart';
 import 'package:fl_pi_llm_ui/src/core/system_provider.dart';
 import 'package:fl_pi_llm_ui/src/core/user_input.dart';
 import 'package:fl_pi_llm_ui/src/store/llm.dart';
-import 'package:fl_pi_llm_ui/src/store/llm_credential.dart';
 import 'package:fl_pi_llm_ui/src/store/stores.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path_provider/path_provider.dart';
@@ -173,11 +172,6 @@ abstract final class Llm {
     _config = (directory: directory, key: key, externalLibrary: externalLibrary);
     // TODO: remove with LlmStore.splitLegacyProviders.
     LlmStores.llm.splitLegacyProviders(StoreCredentials.adopt);
-    try {
-      LlmStores.llm.migrateProviderHeaders(StoreCredentials.adopt, LlmStores.credential);
-    } catch (e, s) {
-      Loggers.app.warning('Migrate provider headers', e, s);
-    }
     _followStores();
   }
 
@@ -259,36 +253,15 @@ abstract final class Llm {
   static bool _providersChanged = false;
   static final _keysChanged = <String>{};
 
-  /// Providers whose headers changed: their spec, not their key, changed,
-  /// so only they are re-registered and relisted.
-  static final _headersChanged = <String>{};
-
-  /// While the timer migrates headers out of provider records: the writes
-  /// that makes are this timer's own work, already applied below, and must
-  /// not schedule another apply.
-  static bool _migratingProviderHeaders = false;
-
   /// The providers and keys as the stores hold them, however they got
   /// there: a sync or a restore writes the stores and nothing else. The
-  /// models of a provider whose key changed are listed again, and every
-  /// provider's when the providers did. Once for writes close together. A
-  /// sign-in kept on this device, which the runtime writes itself, is not
+  /// models of a provider whose key or headers changed are listed again, and
+  /// every provider's when the providers did. Once for writes close together.
+  /// A sign-in kept on this device, which the runtime writes itself, is not
   /// one of them.
   static void _followStores() {
-    // Edits made while the headers are migrating: held back here and
-    // replayed once the flag goes down, lest a real edit (a key or a
-    // header changed elsewhere meanwhile) be dropped with the
-    // migration's own writes.
-    final deferredEdits = <({String? key, String? headersId})>[];
-
-    void edited({String? key, String? headersId}) {
-      if (_migratingProviderHeaders) {
-        deferredEdits.add((key: key, headersId: headersId));
-        return;
-      }
-      if (headersId != null) {
-        _headersChanged.add(headersId);
-      } else if (key == null) {
+    void edited({String? key}) {
+      if (key == null) {
         _providersChanged = true;
       } else {
         _keysChanged.add(key);
@@ -297,39 +270,24 @@ abstract final class Llm {
       _storesEdited = Timer(const Duration(milliseconds: 500), () async {
         final providers = _providersChanged;
         final keys = _keysChanged.toList();
-        final headers = _headersChanged.toList();
         _providersChanged = false;
         _keysChanged.clear();
-        _headersChanged.clear();
+        // A list another device sent as builds before kept it.
+        if (providers) LlmStores.llm.splitLegacyProviders(StoreCredentials.adopt);
+        if (_rt == null) {
+          _stale = true;
+          return;
+        }
         try {
-          // A list another device sent as builds before kept it, and headers
-          // kept in a provider's record by one.
           if (providers) {
-            LlmStores.llm.splitLegacyProviders(StoreCredentials.adopt);
-            _migratingProviderHeaders = true;
-            try {
-              LlmStores.llm.migrateProviderHeaders(StoreCredentials.adopt, LlmStores.credential);
-            } finally {
-              // Watch events arrive asynchronously: let the ones the
-              // migration queued reach the suppressed listeners first.
-              await Future<void>.delayed(Duration.zero);
-              _migratingProviderHeaders = false;
-              final pending = [...deferredEdits];
-              try {
-                for (final edit in pending) {
-                  edited(key: edit.key, headersId: edit.headersId);
-                }
-              } finally {
-                deferredEdits.clear();
-              }
-            }
+            await applyCustomProviders();
+            await refresh();
           }
-          if (_rt == null) {
-            _stale = true;
-            return;
+          // Only providers whose credentials/headers changed bypass the model
+          // list cache TTL; unrelated providers keep normal caching.
+          if (keys.isNotEmpty) {
+            await refresh(only: keys, force: true);
           }
-          if (providers || headers.isNotEmpty) await applyCustomProviders();
-          await refresh(only: providers ? null : [...keys, ...headers]);
         } catch (e, s) {
           Loggers.app.warning('Providers edited elsewhere', e, s);
         }
@@ -343,14 +301,7 @@ abstract final class Llm {
     _credentialsEdited ??= LlmStores.credential
         .watch()
         .where((k) => !LlmStores.credential.isDeviceLocalKey(k) && !LlmStores.credential.isInternalKey(k))
-        // A provider's headers are part of its spec, not its key: changed
-        // headers re-register that provider (and list its models again),
-        // mapped to its id rather than to every provider.
-        .listen(
-          (k) => k.endsWith(LlmCredentialStore.headersSuffix)
-              ? edited(headersId: k.substring(0, k.length - LlmCredentialStore.headersSuffix.length))
-              : edited(key: k),
-        );
+        .listen((k) => edited(key: k));
   }
 
   /// Hands the stored custom providers to the runtime, with the system's
@@ -375,14 +326,7 @@ abstract final class Llm {
 
   static Future<void> _applyCustomProviders(FlPiLlm rt) async {
     try {
-      await rt.setCustomProviders([
-        // The headers kept with each provider's key rejoin its spec here:
-        // the stored record holds none (see `LlmStore.putCustomProvider`).
-        for (final p in LlmStores.llm.customProviders)
-          p.withHeaders({...?p.headers, ...StoreCredentials.headersOf(p.id)}),
-        ?system,
-        ?ConduitProvider.provider,
-      ]);
+      await rt.setCustomProviders([...LlmStores.llm.customProviders, ?system, ?ConduitProvider.provider]);
     } catch (e, s) {
       Loggers.app.warning('Apply custom providers', e, s);
     }
