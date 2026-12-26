@@ -29,7 +29,7 @@ reqwest = ["host", "dep:reqwest"]
 # host that only checks commands needs nothing else of this one. A host that
 # also depends on them names the same source, or `[patch]`es it, so one copy
 # is built.
-cmd_rules = { git = "https://github.com/lollipopkit/cmd_rules", rev = "13477cd15040ade2f3e46bb9a8b0d50d76a234ee" }
+cmd_rules = { git = "https://github.com/lollipopkit/cmd_rules", rev = "fb8e26505f94744fdd41e831766e58126da3fbae" }
 anyhow = { version = "1", optional = true }
 flutter_rust_bridge = { version = "=2.13.0", optional = true }
 getrandom = "0.4"
