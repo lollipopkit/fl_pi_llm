@@ -19,19 +19,16 @@ import 'package:shortid/shortid.dart';
 
 /// The reply being written: what the stream has said so far.
 final class StreamingReply {
-  const StreamingReply({this.text = '', this.thinking = '', this.tools = const []});
+  const StreamingReply({this.text = '', this.thinking = ''});
 
-  /// Nothing written yet: no text, no thinking, no tool called.
-  bool get isEmpty => text.isEmpty && thinking.isEmpty && tools.isEmpty;
+  /// Nothing written yet: no text, no thinking.
+  bool get isEmpty => text.isEmpty && thinking.isEmpty;
 
   final String text;
   final String thinking;
 
-  /// Tool calls running now, by name.
-  final List<String> tools;
-
-  StreamingReply copyWith({String? text, String? thinking, List<String>? tools}) =>
-      StreamingReply(text: text ?? this.text, thinking: thinking ?? this.thinking, tools: tools ?? this.tools);
+  StreamingReply copyWith({String? text, String? thinking}) =>
+      StreamingReply(text: text ?? this.text, thinking: thinking ?? this.thinking);
 }
 
 /// A tool call waiting for the user, shown in the chat it belongs to.
@@ -174,9 +171,8 @@ final class OpenChat {
           _thinkStart ??= DateTime.now();
           streaming.value = s.copyWith(thinking: s.thinking + d);
         }
-      case 'tool_start':
-        final s = streaming.value ?? const StreamingReply();
-        streaming.value = s.copyWith(tools: [...s.tools, e.toolName ?? '?']);
+      // Not `tool_start`: the message with the call is added before it, and
+      // shows the call as running until its result is.
       case 'entry_added':
         final entry = e.entry;
         if (entry == null) return;

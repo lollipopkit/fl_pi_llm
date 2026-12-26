@@ -497,11 +497,8 @@ class _Reply extends StatelessWidget {
       if (s.thinking.isNotEmpty) {
         children.add(_Thinking(label: libL10n.thinking, text: s.thinking, open: s.text.isEmpty));
       }
-      for (final t in s.tools) {
-        children.add(_ToolCard(name: t, args: const {}, running: true));
-      }
       if (s.text.isNotEmpty) children.add(ChatMarkdown(s.text));
-      if (s.text.isEmpty && s.thinking.isEmpty && s.tools.isEmpty) {
+      if (s.isEmpty) {
         children.add(const SizedLoading(20, padding: 6, builder: SizedLoading.circularBuilder));
       }
     } else if (last != null && !live && !forCapture) {
@@ -570,17 +567,16 @@ class _Reply extends StatelessWidget {
 /// A tool the reply called: what, with what, and how it went. Opens to the
 /// result.
 class _ToolCard extends StatefulWidget {
-  const _ToolCard({required this.name, required this.args, this.result, this.running = false, this.waiting = false});
+  const _ToolCard({required this.name, required this.args, this.result, this.waiting = false});
 
   final String name;
   final Map<String, Object?> args;
   final LlmMessage? result;
-  final bool running;
 
   /// The reply is still going: a call with no result yet may get one.
   final bool waiting;
 
-  bool get isRunning => running || result == null && waiting;
+  bool get isRunning => result == null && waiting;
   bool get failed => result?.json['isError'] == true;
 
   /// Ended with no result: the reply stopped before it came.
