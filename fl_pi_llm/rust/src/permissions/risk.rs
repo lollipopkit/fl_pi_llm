@@ -148,12 +148,12 @@ static SIMULATED_APT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(sudo\s+)?apt(-get)?\s+(-s|--simulate|--dry-run|--just-print|--no-act)(\s+[a-z0-9.:+=_-]+)*\s*$").unwrap()
 });
 
-fn read_only_segment(segment: &str) -> bool {
+fn read_only_segment(segment: &str, shell: Shell) -> bool {
     let s = segment.trim();
     let s = SUDO.replace(s, "");
     let s = ENV_PREFIX.replace(&s, "");
     let known = s.to_lowercase();
-    READ_ONLY_STARTS.iter().any(|p| p.is_match(&known)) && super::reads::only_reads(&s)
+    READ_ONLY_STARTS.iter().any(|p| p.is_match(&known)) && super::reads::only_reads(&s, shell)
 }
 
 /// Remove harmless redirections (`>/dev/null`, `2>&1`, …) only outside quotes
@@ -226,7 +226,8 @@ fn strip_harmless_redirects(s: &str) -> String {
 fn segments(line: &str, shell: Shell) -> Option<Vec<String>> {
     match shell {
         Shell::Posix => super::rules::parts(line, shell).filter(|_| !runs_behind(line)),
-        Shell::Windows => split_powershell(line),
+        Shell::Windows => split_windows(line),
+        Shell::Any => None,
     }
 }
 
@@ -253,52 +254,86 @@ fn runs_behind(line: &str) -> bool {
     false
 }
 
-/// [segments] for PowerShell, whose script blocks (`{ $_.Status -eq 'x' }`)
-/// stay in the command they are given to. A `\` before a quote is refused: it
-/// escapes the quote for the words read later on, and not in PowerShell.
-fn split_powershell(line: &str) -> Option<Vec<String>> {
+/// [segments] for Windows (PowerShell and cmd.exe at once): PowerShell script
+/// blocks (`{ $_.Status -eq 'x' }`) stay in the command they belong to for
+/// `reads::script_block_reads`, while anything that diverges between
+/// PowerShell and cmd.exe — here-strings (`@'`, `@"`), `\"` / `\'`, `` ` ``,
+/// `^`, `%`, `!`, redirections, single-quoted operators, or multi-line quotes
+/// — is refused.
+fn split_windows(line: &str) -> Option<Vec<String>> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quote: Option<char> = None;
     let mut chars = line.chars().peekable();
-    // Whether the last operator needs a command on each side of it.
-    let mut joins = false;
+    // `(op_char, count)` while an operator (`|` / `&`) awaits its right-hand command;
+    // count == 1 allows an immediately adjacent identical char (`&&` / `||`).
+    let mut pending_op: Option<(char, u8)> = None;
     while let Some(c) = chars.next() {
         match c {
             '\\' if matches!(chars.peek(), Some('\'' | '"')) => return None,
-            '`' | '\u{2018}'..='\u{201e}' => return None,
+            // PowerShell here-strings (`@'...'@`, `@"..."@`) span lines and
+            // desynchronise quote tracking.
+            '@' if quote.is_none() && matches!(chars.peek(), Some('\'' | '"')) => return None,
+            // Escapes, cmd.exe env/delayed expansion, redirections, subshells,
+            // comments, typographic dashes, and typographic quotes.
+            '`' | '^' | '%' | '!' | '<' | '>' | '(' | ')' | '#' | '\u{2013}'..='\u{2015}' | '\u{2018}'..='\u{201e}' => {
+                return None;
+            }
             _ if quote.is_some() => {
+                if matches!(c, '\n' | '\r') {
+                    return None;
+                }
+                // cmd.exe does not treat `'` as a quote, so single-quoted text
+                // must not contain cmd.exe operators or `"`.
+                if quote == Some('\'') && matches!(c, ';' | '|' | '&' | '"') {
+                    return None;
+                }
                 if quote == Some(c) {
                     quote = None;
                 }
                 cur.push(c);
+                continue;
             }
             '\'' | '"' => {
                 quote = Some(c);
                 cur.push(c);
+                pending_op = None;
+                continue;
             }
-            '(' | ')' | '#' => return None,
-            // In the background.
+            // Bare `&` is PowerShell's call operator / cmd.exe's unconditional separator;
+            // only `&&` is accepted as an operator here.
             '&' if chars.peek() != Some(&'&') => return None,
             ';' | '\n' | '\r' | '|' | '&' => {
-                if matches!(c, '|' | '&') {
-                    chars.next_if_eq(&c);
+                let is_join = matches!(c, '|' | '&');
+                let mut doubled = false;
+                if is_join && chars.peek() == Some(&c) {
+                    chars.next();
+                    doubled = true;
                 }
-                let part = cur.trim();
-                if part.is_empty() && (joins || matches!(c, '|' | '&')) {
+                // Reject triple operators like `&&&` or `|||`.
+                if is_join && chars.peek() == Some(&c) {
                     return None;
                 }
+                let part = cur.trim();
                 if !part.is_empty() {
                     out.push(part.to_string());
+                    pending_op = is_join.then_some((c, if doubled { 2 } else { 1 }));
+                } else if pending_op.is_some() || is_join {
+                    return None;
                 }
                 cur.clear();
-                joins = matches!(c, '|' | '&');
+                continue;
             }
-            _ => cur.push(c),
+            _ => {
+                if !c.is_whitespace() {
+                    pending_op = None;
+                }
+                cur.push(c);
+            }
         }
     }
     let part = cur.trim();
-    if quote.is_some() || part.is_empty() && joins {
+    if quote.is_some() || (part.is_empty() && pending_op.is_some()) {
         return None;
     }
     if !part.is_empty() {
@@ -382,28 +417,6 @@ fn strip_part_wrappers(part: &str) -> String {
         while let Some(rest) = strip_one_assignment(&cur) {
             cur = rest.to_string();
         }
-        if let Some(after_env) = cur.strip_prefix("env").filter(|r| r.starts_with(char::is_whitespace)) {
-            let mut rest = after_env.trim_start();
-            loop {
-                if let Some(next) = strip_one_assignment(rest) {
-                    rest = next;
-                } else if rest.starts_with('-') {
-                    let (flag, tail) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
-                    let tail = tail.trim_start();
-                    if matches!(flag, "-u" | "--unset" | "-C" | "--chdir") {
-                        rest = tail.split_once(char::is_whitespace).map_or("", |(_, t)| t.trim_start());
-                    } else {
-                        rest = tail;
-                        if flag == "--" {
-                            break;
-                        }
-                    }
-                } else {
-                    break;
-                }
-            }
-            cur = rest.to_string();
-        }
         let stripped = super::rules::strip_wrappers(&cur, true);
         if stripped != cur {
             cur = stripped;
@@ -415,7 +428,6 @@ fn strip_part_wrappers(part: &str) -> String {
     cur
 }
 
-static SEPARATOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&&|\|\||\|&|[;|&\r\n(){}`]").unwrap());
 /// What the shell reads before a command.
 static KEYWORDS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*((do|then|else|elif|if|while|until|!|exec|coproc)\s+)*").unwrap());
@@ -427,16 +439,17 @@ static SHELL_C: LazyLock<Regex> =
 /// `env`, `timeout 5`, …), a program named by its path by its name alone, a
 /// shell's `-c` script by itself. Only ever looked at for
 /// something worse: what is written is judged too.
-fn unwrapped(line: &str) -> Vec<String> {
+fn unwrapped(line: &str, shell: Shell) -> Vec<String> {
     let mut out: Vec<String> = SHELL_C
         .captures_iter(line)
         .filter_map(|c| c.get(2).or_else(|| c.get(3)).map(|m| m.as_str().to_string()))
         .collect();
     let mut push_part = |part: &str| {
         let bare = strip_part_wrappers(part);
-        let named = match bare.split_once(' ') {
-            Some((first, rest)) => format!("{} {rest}", first.rsplit('/').next().unwrap_or(first)),
-            None => bare.rsplit('/').next().unwrap_or(&bare).to_string(),
+        let named = match super::rules::first_word_and_rest(&bare) {
+            Some((first, rest)) if !rest.is_empty() => format!("{} {rest}", super::rules::program_name(&first, shell)),
+            Some((first, _)) => super::rules::program_name(&first, shell).to_string(),
+            None => String::new(),
         };
         if !named.is_empty() && named != line && !out.contains(&named) {
             out.push(named);
@@ -448,7 +461,7 @@ fn unwrapped(line: &str) -> Vec<String> {
             push_part(part);
         }
     }
-    for part in SEPARATOR.split(line) {
+    for part in super::rules::wide_parts(line) {
         push_part(part);
     }
     out
@@ -456,6 +469,9 @@ fn unwrapped(line: &str) -> Vec<String> {
 
 /// What [command] would do when [shell] is given it, from its shape.
 pub fn classify(command: &str, shell: Shell) -> CommandRisk {
+    if shell == Shell::Any {
+        return classify(command, Shell::Posix).max(classify(command, Shell::Windows));
+    }
     // White space that parts words in one shell and not in another is no
     // read, and what it may hide is the worse of what either makes of it.
     let readings = super::rules::readings(command, shell);
@@ -466,16 +482,20 @@ pub fn classify(command: &str, shell: Shell) -> CommandRisk {
     if trimmed.is_empty() {
         return CommandRisk::Caution;
     }
-    // Read-only inspection commonly silences expected errors; only these
-    // exact redirections outside quotes are let through before looking for writes.
-    let stripped = strip_harmless_redirects(trimmed);
+    // Read-only inspection commonly silences expected errors on POSIX; only
+    // exact POSIX null/fd redirections outside quotes are stripped (on Windows
+    // `/dev/null` is a regular path under `\dev`, not a null device).
+    let stripped = match shell {
+        Shell::Posix => strip_harmless_redirects(trimmed),
+        Shell::Windows | Shell::Any => trimmed.to_string(),
+    };
     let line = LINE_BREAKS.replace_all(&stripped, "; ");
     let normalized = line.to_lowercase();
 
-    if DESTRUCTIVE.iter().any(|p| p.is_match(&normalized)) || unwrapped(&normalized).iter().any(|c| classify(c, shell) == CommandRisk::Destructive) {
+    if DESTRUCTIVE.iter().any(|p| p.is_match(&normalized)) || unwrapped(&normalized, shell).iter().any(|c| classify(c, shell) == CommandRisk::Destructive) {
         return CommandRisk::Destructive;
     }
-    if SIMULATED_APT.is_match(&normalized) && super::reads::only_reads(&SUDO.replace(&stripped, "")) {
+    if SIMULATED_APT.is_match(&normalized) && super::reads::only_reads(&SUDO.replace(&stripped, ""), shell) {
         return CommandRisk::ReadOnly;
     }
     if MUTATING.iter().any(|p| p.is_match(&normalized)) {
@@ -485,7 +505,7 @@ pub fn classify(command: &str, shell: Shell) -> CommandRisk {
     let Some(segments) = segments(&stripped, shell) else {
         return CommandRisk::Unknown;
     };
-    if segments.iter().all(|s| read_only_segment(s)) {
+    if segments.iter().all(|s| read_only_segment(s, shell)) {
         return CommandRisk::ReadOnly;
     }
     CommandRisk::Unknown
@@ -833,5 +853,89 @@ mod tests {
     #[test]
     fn risks_are_ordered() {
         assert!(ReadOnly < Unknown && Unknown < Caution && Caution < Destructive);
+    }
+
+    #[test]
+    fn windows_here_strings_cmd_evasions_unknown_shell_and_destructive_wrappers() {
+        // C2: PowerShell here-strings must never be classified as ReadOnly.
+        for c in [
+            "echo @'\n' ; echo \"\n'@\nStart-Process calc # \"",
+            "echo @\"\n\" ; echo '\n\"@\nStart-Process calc # '",
+        ] {
+            assert_ne!(classify(c, Windows), ReadOnly, "{c}");
+            assert_ne!(classify(c, Shell::Any), ReadOnly, "{c}");
+        }
+
+        // C3: cmd.exe quote/escape/env tricks, PowerShell `\$x` expansion,
+        // non-PS `{}` bypass, and `/dev/null` on Windows.
+        for c in [
+            "dir ' & whoami & '",
+            "echo ^\" & whoami & ^\"",
+            "echo %PATH%",
+            "echo !PATH!",
+            "echo x >/dev/null",
+            "find /srv {-delete,}",
+            "uniq {a,/etc/b}",
+            "apt-cache show -o Dir::Bin::dpkg=/tmp/evil { $true }",
+            r#"find / "\$x""#,
+            r"find / \$x",
+            r#"sed "\$x" f"#,
+            "echo x &&& echo y",
+            "echo x | ; echo y",
+        ] {
+            assert_ne!(classify(c, Windows), ReadOnly, "{c}");
+        }
+        assert_eq!(classify("echo x >/dev/null", Windows), Caution);
+        // Quoted braces in POSIX readers stay ReadOnly.
+        assert_eq!(classify("awk '{print $1}' /etc/passwd", Posix), ReadOnly);
+        assert_eq!(classify("docker ps --format '{{.Names}}'", Posix), ReadOnly);
+        assert_eq!(classify("echo '{\"ok\":true}'", Posix), ReadOnly);
+
+        // C3: Shell::Any takes max(Posix, Windows), closing POSIX bypasses on unknown targets.
+        for c in [
+            "cat <<EOF\ncat '\nEOF\npython3 x.py\ncat '",
+            "find /srv {-delete,}",
+            "find /etc/hostname {-exec,touch,/tmp/x,+}",
+            "uniq {a,/etc/b}",
+            "uniq a \r\n",
+            r#"echo "\" ; rd C:\srv #""#,
+        ] {
+            assert_ne!(classify(c, Shell::Any), ReadOnly, "{c}");
+        }
+        assert_eq!(classify("echo hi", Shell::Any), ReadOnly);
+
+        // M2: Leading redirections, long/combined wrapper flags, and quoted/Windows paths.
+        for (c, shell) in [
+            ("</dev/null rm -rf /", Posix),
+            ("2>&1 rm -rf /", Posix),
+            ("true; 2>&1 rm -rf / #", Posix),
+            ("true; 0<&0 rm -rf / #", Posix),
+            ("<< EOF rm -rf /\nEOF", Posix),
+            ("<<- EOF rm -rf /\nEOF", Posix),
+            ("sudo --user root rm -rf /", Posix),
+            ("sudo -nu root rm -rf /", Posix),
+            ("sudo -R / rm -rf /", Posix),
+            ("env -iu FOO rm -rf /", Posix),
+            ("timeout --sig KILL 5 rm -rf /", Posix),
+            ("timeout .5 rm -rf /", Posix),
+            ("nice --adjustment 5 rm -rf /", Posix),
+            ("nice -n 5 -- rm -rf /", Posix),
+            ("stdbuf --output L rm -rf /", Posix),
+            ("echo /dev/sda | xargs --replace wipefs -a {}", Posix),
+            ("\"/bin/rm\" -rf /", Posix),
+            (r"C:\Windows\System32\rmdir.exe /s /q C:\srv", Windows),
+            (r#""C:\Windows\System32\rmdir.exe" /s /q C:\srv"#, Windows),
+            (r"C:\Windows\System32\rmdir.exe /s /q C:\srv", Shell::Any),
+            (r#""C:\Windows\System32\rmdir.exe" /s /q C:\srv"#, Shell::Any),
+        ] {
+            assert_eq!(classify(c, shell), Destructive, "{c}");
+        }
+
+        // m1: zsh printf flags before `--`.
+        for c in ["printf -r -v var fmt", "printf -rv var fmt", "printf -s x", "printf -z x", "printf -u 2 x"] {
+            assert_ne!(classify(c, Posix), ReadOnly, "{c}");
+        }
+        assert_eq!(classify("printf '%s\\n' ok", Posix), ReadOnly);
+        assert_eq!(classify("printf -- '-x\\n'", Posix), ReadOnly);
     }
 }

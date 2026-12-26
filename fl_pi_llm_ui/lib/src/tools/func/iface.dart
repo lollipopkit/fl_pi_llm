@@ -30,15 +30,18 @@ abstract class ToolFunc {
   /// anything else goes by the mode.
   LlmEffect effect(_Map args) => LlmEffect.change;
 
+  /// Chat-scoped variant of [effect] for tools whose target depends on the
+  /// conversation (e.g. a terminal chat). Defaults to [effect].
+  LlmEffect effectFor(_Map args, String chatId) => effect(args);
+
   /// The shell command a call runs, for the command rules and the shape of
   /// it to be weighed; null for a tool that runs none.
   String? shellCommand(_Map args) => null;
 
-  /// Whether [shellCommand], of a call in chat [chatId], is given to PowerShell
-  /// or cmd.exe, whose quotes are not a POSIX shell's: a rule must read the
-  /// command as they do. True where it is not known: a rule then allows only
-  /// what every shell reads alike.
-  bool onWindows(_Map args, String chatId) => false;
+  /// The shell [shellCommand], of a call in chat [chatId], is given to.
+  /// Defaults to [LlmShell.any] (fail-closed: held to both POSIX and Windows
+  /// readings) when a tool does not know the target's shell.
+  LlmShell targetShell(_Map args, String chatId) => LlmShell.any;
 
   /// Whether "always allow" is offered for it. Off for a tool that no single
   /// answer covers: it asks every time the permissions leave it to the user.

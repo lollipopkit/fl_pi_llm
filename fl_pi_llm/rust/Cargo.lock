@@ -209,7 +209,7 @@ dependencies = [
 [[package]]
 name = "cmd_rules"
 version = "0.1.0"
-source = "git+https://github.com/lollipopkit/cmd_rules?rev=29f9ad78aa6b8a4080bccce5d7d3a6823c1abee4#29f9ad78aa6b8a4080bccce5d7d3a6823c1abee4"
+source = "git+https://github.com/lollipopkit/cmd_rules?rev=13477cd15040ade2f3e46bb9a8b0d50d76a234ee#13477cd15040ade2f3e46bb9a8b0d50d76a234ee"
 dependencies = [
  "regex",
  "serde",

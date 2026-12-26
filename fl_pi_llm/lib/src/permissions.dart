@@ -39,6 +39,10 @@ enum LlmEffect { read, change, danger }
 /// What a shell command is worth by its shape alone.
 enum LlmCommandRisk { readOnly, unknown, caution, destructive }
 
+/// The shell a command is given to. [any] is the fail-closed default when the
+/// target's shell is unknown (held to both POSIX and Windows readings).
+enum LlmShell { posix, windows, any }
+
 /// How tool calls are approved: the mode new chats and tasks start in, the
 /// command rules and the auto mode judge's, in the shape a monitor's
 /// `/agent/permissions` has. Sent back whole: a field or mode this build does
@@ -185,9 +189,9 @@ final class LlmDeny extends LlmDecision {
 /// by: deny, ask and allow rules first; then what is known to read; then the
 /// mode.
 abstract final class LlmPermissionRules {
-  /// What [command] is worth by its shape; [windows] when PowerShell or cmd.exe
-  /// is given it, which read quotes in their own way.
-  static LlmCommandRisk classify(String command, {bool windows = false}) => switch (rs.permissionsClassify(command: command, windows: windows)) {
+  /// What [command] is worth by its shape; [shell] names the target shell
+  /// (`posix`, `windows`, or `any` when unknown — fail-closed against both).
+  static LlmCommandRisk classify(String command, {LlmShell shell = LlmShell.any}) => switch (rs.permissionsClassify(command: command, shell: shell.name)) {
     'readOnly' => LlmCommandRisk.readOnly,
     'caution' => LlmCommandRisk.caution,
     'destructive' => LlmCommandRisk.destructive,
@@ -205,13 +209,14 @@ abstract final class LlmPermissionRules {
   }
 
   /// What becomes of a call in [mode]: [command] is the shell command it
-  /// runs, none for a tool that runs none, [windows] when PowerShell or cmd.exe
-  /// is given it; [claimed] what it is said to do, raised to the command's shape.
+  /// runs, none for a tool that runs none, [shell] is the target shell
+  /// (defaults to [LlmShell.any], fail-closed against both POSIX and Windows);
+  /// [claimed] what it is said to do, raised to the command's shape.
   static LlmDecision decide(
     LlmPermissions p,
     LlmPermissionMode mode, {
     String? command,
-    bool windows = false,
+    LlmShell shell = LlmShell.any,
     required LlmEffect claimed,
   }) {
     final j = jsonDecode(
@@ -219,7 +224,7 @@ abstract final class LlmPermissionRules {
         permissions: jsonEncode(p._toRules()),
         mode: mode.name,
         command: command,
-        windows: windows,
+        shell: shell.name,
         claimed: claimed.name,
       ),
     ) as Map;
