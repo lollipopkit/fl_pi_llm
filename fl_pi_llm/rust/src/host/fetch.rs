@@ -58,6 +58,19 @@ pub fn fetch_allowed(url: &str, insecure_origins: &[String]) -> bool {
     }
 }
 
+/// Transport-level headers that callers must not override on outbound fetches.
+pub(crate) const FORBIDDEN_REQUEST_HEADERS: [&str; 9] = [
+    "host",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "keep-alive",
+    "te",
+    "trailer",
+    "upgrade",
+    "proxy-connection",
+];
+
 /// Headers that describe the body as it came off the wire.
 pub(crate) const HOP_HEADERS: [&str; 3] = ["content-length", "content-encoding", "transfer-encoding"];
 
@@ -99,7 +112,7 @@ mod reqwest_fetch {
                 let method = reqwest::Method::from_bytes(req.method.as_bytes()).map_err(|e| e.to_string())?;
                 let mut b = self.client.request(method, &req.url);
                 for (k, v) in &req.headers {
-                    if k.eq_ignore_ascii_case("host") || k.eq_ignore_ascii_case("content-length") {
+                    if FORBIDDEN_REQUEST_HEADERS.iter().any(|f| k.eq_ignore_ascii_case(f)) {
                         continue;
                     }
                     b = b.header(k, v);

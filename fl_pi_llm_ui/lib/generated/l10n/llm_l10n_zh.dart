@@ -283,6 +283,18 @@ class LlmLocalizationsZh extends LlmLocalizations {
   String get thinkingEffort => '思考强度';
 
   @override
+  String get providerHeaders => '自定义请求头';
+
+  @override
+  String get providerHeadersInvalid => '请求头需要有效的名称和值，且名称不能重复。';
+
+  @override
+  String get providerHeadersInsecure => '未允许明文 HTTP 时，请求头不能用于明文 http 地址。';
+
+  @override
+  String get providerAddHeader => '添加请求头';
+
+  @override
   String get mcpHeaders => '请求头';
 
   @override
@@ -811,6 +823,18 @@ class LlmLocalizationsZhTw extends LlmLocalizationsZh {
 
   @override
   String get thinkingEffort => '思考強度';
+
+  @override
+  String get providerHeaders => '自訂請求標頭';
+
+  @override
+  String get providerHeadersInvalid => '請求標頭需要有效的名稱和值，且名稱不能重複。';
+
+  @override
+  String get providerHeadersInsecure => '未允許明文 HTTP 時，請求標頭不能用於明文 http 位址。';
+
+  @override
+  String get providerAddHeader => '新增請求標頭';
 
   @override
   String get mcpHeaders => '請求標頭';

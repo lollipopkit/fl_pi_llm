@@ -302,6 +302,20 @@ class LlmLocalizationsPt extends LlmLocalizations {
   String get thinkingEffort => 'Esforço de raciocínio';
 
   @override
+  String get providerHeaders => 'Cabeçalhos personalizados';
+
+  @override
+  String get providerHeadersInvalid =>
+      'Um cabeçalho precisa de um nome e valor válidos, e nenhum nome pode se repetir.';
+
+  @override
+  String get providerHeadersInsecure =>
+      'Cabeçalhos são recusados em endereços http sem criptografia, a menos que HTTP sem criptografia seja permitido acima.';
+
+  @override
+  String get providerAddHeader => 'Adicionar cabeçalho';
+
+  @override
   String get mcpHeaders => 'Cabeçalhos';
 
   @override

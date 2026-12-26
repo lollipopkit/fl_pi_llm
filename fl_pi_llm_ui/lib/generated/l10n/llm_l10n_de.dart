@@ -302,6 +302,20 @@ class LlmLocalizationsDe extends LlmLocalizations {
   String get thinkingEffort => 'Denkaufwand';
 
   @override
+  String get providerHeaders => 'Benutzerdefinierte Header';
+
+  @override
+  String get providerHeadersInvalid =>
+      'Ein Header braucht einen gültigen Namen und Wert, und kein Name darf doppelt vorkommen.';
+
+  @override
+  String get providerHeadersInsecure =>
+      'Header werden bei einer unverschlüsselten http-Adresse abgelehnt, sofern unverschlüsseltes HTTP oben nicht erlaubt ist.';
+
+  @override
+  String get providerAddHeader => 'Header hinzufügen';
+
+  @override
   String get mcpHeaders => 'Header';
 
   @override

@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm/fl_pi_llm.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fl_pi_llm_ui/src/core/http_headers.dart';
 import 'package:fl_pi_llm_ui/src/core/llm.dart';
 import 'package:fl_pi_llm_ui/src/res/l10n.dart';
 import 'package:fl_pi_llm_ui/src/store/stores.dart';
+import 'package:fl_pi_llm_ui/src/view/settings/headers_editor.dart';
 import 'package:fl_pi_llm_ui/src/view/settings/provider.dart';
 import 'package:fl_pi_llm_ui/src/view/settings/providers.dart';
 import 'package:fl_pi_llm_ui/src/view/section_list.dart';
@@ -45,8 +47,14 @@ class _CustomProviderPageState extends State<CustomProviderPage> {
   /// The stored credential's `env`, kept as it is.
   Map<String, String>? _env;
 
+  /// The stored credential read into the form, kept for rollback if a save fails.
+  LlmCredential? _loadedCredential;
+
+  /// The custom request headers being edited, stored on [LlmCredential.headers].
+  final _headers = <HeaderField>[];
+
   /// The stored credential read into the form. A save waits for it: one
-  /// before it lands wrote an empty key and dropped [_env].
+  /// before it lands would write an empty key and drop [_env] / headers.
   Future<void> _loaded = Future.value();
 
   /// What the endpoint lists: null before the first answer.
@@ -64,13 +72,42 @@ class _CustomProviderPageState extends State<CustomProviderPage> {
     }
     _allowInsecure.addListener(_list);
     if (_existing) {
-      _loaded = Llm.readCredential(_id).then((c) {
-        if (!mounted || c == null) return;
-        _env = c.env;
-        _key.text = c.key ?? '';
-      }, onError: (Object e, StackTrace s) => Loggers.app.warning('Read credential', e, s));
+      _loaded = Llm.readCredential(_id)
+          .then((c) {
+            if (!mounted) return;
+            _loadedCredential = c;
+            if (c != null) {
+              _env = c.env;
+              _key.text = c.key ?? '';
+            }
+            final merged = HttpHeaderRules.merge(widget.args?.headers, c?.headers);
+            if (merged.isNotEmpty) {
+              // Merge stored headers beneath any headers the user already typed
+              // while the async read was in flight so neither is dropped.
+              final typedNames = {
+                for (final h in _headers)
+                  if (h.isNonEmpty) h.name.text.trim().toLowerCase(),
+              };
+              final prepended = [
+                for (final MapEntry(:key, :value) in merged.entries)
+                  if (!typedNames.contains(key.toLowerCase())) _header(key, value),
+              ];
+              if (prepended.isNotEmpty) {
+                setState(() => _headers.insertAll(0, prepended));
+              }
+            }
+          }, onError: (Object e, StackTrace s) => Loggers.app.warning('Read credential', e, s))
+          .whenComplete(() {
+            if (!mounted) return;
+            _debounce?.cancel();
+            _list();
+          });
+    } else {
+      for (final MapEntry(:key, :value) in (widget.args?.headers ?? const <String, String>{}).entries) {
+        _headers.add(_header(key, value));
+      }
+      _list();
     }
-    _list();
   }
 
   @override
@@ -79,6 +116,9 @@ class _CustomProviderPageState extends State<CustomProviderPage> {
     _probe++;
     for (final c in [_name, _url, _key, _extra]) {
       c.dispose();
+    }
+    for (final h in _headers) {
+      h.dispose();
     }
     _listed.dispose();
     _listing.dispose();
@@ -98,6 +138,29 @@ class _CustomProviderPageState extends State<CustomProviderPage> {
   /// refuses unless it is allowed here.
   bool get _insecure => _urlValid && !FlPiLlm.fetchAllowed(Uri.parse(_baseUrl), const {});
 
+  HeaderField _header([String name = '', String value = '']) => HeaderField(
+    name: name,
+    value: value,
+    onChanged: _listSoon,
+  );
+
+  /// The complete, well-formed headers as typed, for probing models.
+  Map<String, String> get _probeHeaders => HttpHeaderRules.parseComplete(_headers.map((h) => h.pair));
+
+  /// The headers as typed, or null after saying why they cannot be saved.
+  Map<String, String>? _readHeaders() {
+    final out = HttpHeaderRules.parseStrict(_headers.map((h) => h.pair));
+    if (out == null) {
+      Toast.warn(llmL10n.providerHeadersInvalid);
+      return null;
+    }
+    if (out.isNotEmpty && _insecure && !_allowInsecure.value) {
+      Toast.warn(llmL10n.providerHeadersInsecure);
+      return null;
+    }
+    return out;
+  }
+
   List<String> get _extraIds => [
     for (final m in _extra.text.split(RegExp(r'[,\n]'))) if (m.trim().isNotEmpty) m.trim(),
   ];
@@ -116,9 +179,19 @@ class _CustomProviderPageState extends State<CustomProviderPage> {
       _listing.value = false;
       return;
     }
+    // Never probe a plain-HTTP endpoint off this device while the switch is
+    // off, even if another provider or previous save already allowed the same
+    // origin in the runtime's allowlist.
+    if (_insecure && !_allowInsecure.value) {
+      _listed.value = null;
+      _listError.value = _probeHeaders.isNotEmpty ? llmL10n.providerHeadersInsecure : null;
+      _listing.value = false;
+      return;
+    }
     _listing.value = true;
     try {
       final key = _key.text.trim();
+      final probeHeaders = _probeHeaders;
       final models = await (await Llm.runtime()).listModels(
         LlmCustomProvider(
           id: _id,
@@ -127,7 +200,9 @@ class _CustomProviderPageState extends State<CustomProviderPage> {
           baseUrl: _baseUrl,
           allowInsecure: _insecure && _allowInsecure.value,
         ),
-        credential: key.isEmpty ? null : LlmCredential.apiKey(key),
+        credential: key.isEmpty && probeHeaders.isEmpty
+            ? null
+            : LlmCredential.apiKey(key, headers: probeHeaders),
       );
       if (probe != _probe) return;
       _listed.value = models;
@@ -149,35 +224,114 @@ class _CustomProviderPageState extends State<CustomProviderPage> {
       Toast.show(libL10n.fail);
       return;
     }
+    final headers = _readHeaders();
+    if (headers == null) return;
     final extra = _extraIds;
     if (!_api.listsModels && extra.isEmpty) {
       Toast.show(llmL10n.modelsRequired);
       return;
     }
+    // Custom headers live on LlmCredential.headers alongside the API key.
     final provider = LlmCustomProvider(
       id: _id,
       name: name,
       api: _api,
       baseUrl: _baseUrl,
-      headers: widget.args?.headers,
       models: extra.isEmpty ? null : extra,
       allowInsecure: _insecure && _allowInsecure.value,
     );
+    final previous = _existing ? LlmStores.llm.customProvider(_id) : null;
+    final nextCredential = LlmCredential.apiKey(_key.text.trim(), env: _env, headers: headers);
+    final urlChanged = previous != null && previous.baseUrl != provider.baseUrl;
     final (_, err) = await context.showLoadingSheet(
       fn: () async {
-        // An endpoint without a key (a local server) still gets a
-        // credential: that is what makes a provider usable.
-        await Llm.setCredential(_id, LlmCredential.apiKey(_key.text.trim(), env: _env));
-        LlmStores.llm.putCustomProvider(provider);
-        await Llm.applyCustomProviders();
+        if (urlChanged) {
+          // Changing baseUrl: clear credentials before switching the live
+          // runtime spec so neither old secrets go to the new URL nor new
+          // secrets go to the old URL while in-flight requests resolve auth.
+          await Llm.setCredential(_id, null);
+          try {
+            LlmStores.llm.putCustomProvider(provider);
+            await Llm.applyCustomProviders();
+            await Llm.setCredential(_id, nextCredential);
+          } catch (_) {
+            LlmStores.llm.putCustomProvider(previous);
+            await Llm.applyCustomProviders();
+            if (_loadedCredential case final prevCred?) {
+              await Llm.setCredential(_id, prevCred);
+            }
+            rethrow;
+          }
+        } else {
+          LlmStores.llm.putCustomProvider(provider);
+          try {
+            // An endpoint without a key (a local server) still gets a
+            // credential: that is what makes a provider usable.
+            await Llm.setCredential(_id, nextCredential);
+          } catch (_) {
+            if (previous != null) {
+              LlmStores.llm.putCustomProvider(previous);
+            } else {
+              LlmStores.llm.removeCustomProvider(_id);
+            }
+            rethrow;
+          }
+          await Llm.applyCustomProviders();
+        }
       },
     );
     if (err != null) return;
-    // Listed in the background: the page is done with it.
-    unawaited(Llm.refresh(only: [_id]).then((errors) {
+    // Listed in the background: force=true bypasses cached model lists when
+    // only credentials or headers changed.
+    unawaited(Llm.refresh(only: [_id], force: true).then((errors) {
       if (errors[_id] case final e?) Toast.show('$name: $e');
     }, onError: (Object e, StackTrace s) => Loggers.app.warning('Refresh models', e, s)));
     if (mounted) _back();
+  }
+
+  /// Custom request headers, folded by default; aligned with surrounding
+  /// [SettingsGroup] cards.
+  Widget _buildHeaders(BuildContext context) {
+    return SettingsGroup.align(
+      context,
+      ExpandableTile(
+        title: Text(llmL10n.providerHeaders),
+        summary: ListenableBuilder(
+          listenable: Listenable.merge([
+            for (final h in _headers) ...[h.name, h.value],
+          ]),
+          builder: (_, _) {
+            final n = _headers.where((h) => h.isNonEmpty).length;
+            return n == 0 ? const SizedBox.shrink() : RowValue('$n');
+          },
+        ),
+        children: [
+          if (_headers.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: HeaderRows(
+                fields: _headers,
+                nameHint: 'X-Custom-Header',
+                onRemove: (i) => setState(() {
+                  _headers.removeAt(i).disposeNextFrame();
+                  _listSoon();
+                }),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: CardX(
+              margin: EdgeInsets.zero,
+              child: SettingsRow(
+                icon: Icons.add,
+                title: llmL10n.providerAddHeader,
+                onTap: () => setState(() => _headers.add(_header())),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _back() => widget.onBack != null ? widget.onBack!() : context.pop();
@@ -189,13 +343,16 @@ class _CustomProviderPageState extends State<CustomProviderPage> {
       actions: Btnx.cancelRedOk,
     );
     if (ok != true || !mounted) return;
-    await context.showLoadingSheet(
+    final (_, err) = await context.showLoadingSheet(
       fn: () async {
-        LlmStores.llm.removeCustomProvider(_id);
+        // Delete credential (key + headers) first: if it fails, the provider
+        // stays visible so the user can retry without leaving orphan secrets.
         await Llm.setCredential(_id, null);
+        LlmStores.llm.removeCustomProvider(_id);
         await Llm.applyCustomProviders();
       },
     );
+    if (err != null) return;
     if (mounted) _back();
   }
 
@@ -254,6 +411,7 @@ class _CustomProviderPageState extends State<CustomProviderPage> {
             ],
           ),
         ),
+        _buildHeaders(context),
         SettingsGroup(
           title: llmL10n.key,
           header: Input(controller: _key, label: libL10n.apiKey, obscureText: true),

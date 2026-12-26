@@ -307,6 +307,20 @@ class LlmLocalizationsEn extends LlmLocalizations {
   String get thinkingEffort => 'Thinking effort';
 
   @override
+  String get providerHeaders => 'Custom headers';
+
+  @override
+  String get providerHeadersInvalid =>
+      'A header needs a valid name and value, and no name may repeat.';
+
+  @override
+  String get providerHeadersInsecure =>
+      'Headers are refused on a plain http address unless plain HTTP is allowed above.';
+
+  @override
+  String get providerAddHeader => 'Add header';
+
+  @override
   String get mcpHeaders => 'Headers';
 
   @override

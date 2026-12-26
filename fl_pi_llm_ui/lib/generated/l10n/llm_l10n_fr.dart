@@ -303,6 +303,20 @@ class LlmLocalizationsFr extends LlmLocalizations {
   String get thinkingEffort => 'Effort de réflexion';
 
   @override
+  String get providerHeaders => 'En-têtes personnalisés';
+
+  @override
+  String get providerHeadersInvalid =>
+      'Un en-tête doit avoir un nom et une valeur valides, et aucun nom ne peut être dupliqué.';
+
+  @override
+  String get providerHeadersInsecure =>
+      'Les en-têtes sont refusés sur une adresse http en clair sauf si HTTP non chiffré est autorisé ci-dessus.';
+
+  @override
+  String get providerAddHeader => 'Ajouter un en-tête';
+
+  @override
   String get mcpHeaders => 'En-têtes';
 
   @override

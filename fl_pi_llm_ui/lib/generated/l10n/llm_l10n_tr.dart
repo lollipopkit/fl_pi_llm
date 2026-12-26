@@ -288,6 +288,20 @@ class LlmLocalizationsTr extends LlmLocalizations {
   String get thinkingEffort => 'Düşünme düzeyi';
 
   @override
+  String get providerHeaders => 'Özel başlıklar';
+
+  @override
+  String get providerHeadersInvalid =>
+      'Bir başlığın geçerli bir adı ve değeri olmalı ve hiçbir ad tekrar etmemelidir.';
+
+  @override
+  String get providerHeadersInsecure =>
+      'Yukarıda düz HTTP\'ye izin verilmedikçe düz http adresinde başlıklar reddedilir.';
+
+  @override
+  String get providerAddHeader => 'Başlık ekle';
+
+  @override
   String get mcpHeaders => 'Başlıklar';
 
   @override

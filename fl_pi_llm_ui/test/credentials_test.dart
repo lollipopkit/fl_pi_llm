@@ -34,6 +34,35 @@ void main() {
     expect(await creds.list(), ['openai']);
   });
 
+  test('a provider\'s headers are kept on its credential, and go with it', () async {
+    await creds.write('openai', LlmCredential.apiKey('sk-1', headers: const {'X-Custom': 'v1'}));
+
+    expect((await creds.read('openai'))?.headers, {'X-Custom': 'v1'});
+    expect(await creds.list(), ['openai']);
+    expect(LlmStores.credential.keys(), {'openai'});
+
+    // Replacing, clearing, then deleting the provider.
+    await creds.write('openai', LlmCredential.apiKey('sk-1', headers: const {'X-Custom': 'v2'}));
+    expect((await creds.read('openai'))?.headers, {'X-Custom': 'v2'});
+
+    await creds.write('openai', LlmCredential.apiKey('sk-1', headers: const {}));
+    expect((await creds.read('openai'))?.headers, isNull);
+
+    await creds.delete('openai');
+    expect(await creds.read('openai'), isNull);
+    expect(LlmStores.credential.keys(), isEmpty);
+  });
+
+  test('a malformed credential headers entry drops non-string pairs instead of throwing', () async {
+    LlmStores.credential.set('openai', {
+      'type': 'api_key',
+      'key': 'sk-1',
+      'headers': {'X-Good': 'v', 'X-Bad': 42},
+    });
+
+    expect((await creds.read('openai'))?.headers, {'X-Good': 'v'});
+  });
+
   test('what the keychain held is moved into the store', () async {
     FlutterSecureStorage.setMockInitialValues({
       'llm.credentialIds': json.encode(['openai']),

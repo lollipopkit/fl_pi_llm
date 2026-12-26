@@ -307,6 +307,20 @@ class LlmLocalizationsFa extends LlmLocalizations {
   String get thinkingEffort => 'میزان تفکر';
 
   @override
+  String get providerHeaders => 'هدرهای سفارشی';
+
+  @override
+  String get providerHeadersInvalid =>
+      'هر هدر به نام و مقدار معتبر نیاز دارد و هیچ نامی نباید تکراری باشد.';
+
+  @override
+  String get providerHeadersInsecure =>
+      'تا زمانی که HTTP ساده در بالا مجاز نشود، هدرها در نشانی http ساده پذیرفته نمی‌شوند.';
+
+  @override
+  String get providerAddHeader => 'افزودن هدر';
+
+  @override
   String get mcpHeaders => 'هدرها';
 
   @override

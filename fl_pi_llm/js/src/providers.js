@@ -240,8 +240,37 @@ function toModel(spec, listed, meta) {
     },
     contextWindow,
     maxTokens: outputLimit(src.top_provider?.max_completion_tokens, contextWindow),
-    ...(spec.headers ? { headers: spec.headers } : {}),
   };
+}
+
+/** Keeps only string entries from a plain headers object; null if empty. */
+function stringHeaders(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v !== 'string') continue;
+    for (const existing of Object.keys(out)) {
+      if (existing.toLowerCase() === k.toLowerCase()) delete out[existing];
+    }
+    out[k] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** Case-insensitively merges [base] and [override], with [override] winning. */
+function mergeHeaderMaps(base, override) {
+  const b = stringHeaders(base);
+  const o = stringHeaders(override);
+  if (!b) return o;
+  if (!o) return b;
+  const out = { ...b };
+  for (const [k, v] of Object.entries(o)) {
+    for (const existing of Object.keys(out)) {
+      if (existing.toLowerCase() === k.toLowerCase()) delete out[existing];
+    }
+    out[k] = v;
+  }
+  return out;
 }
 
 /** [n] if it is a positive whole number, as a listing or the metadata may not give. */
@@ -291,18 +320,39 @@ export function setCustomProviders(specs) {
       id: s.id,
       name: s.name ?? s.id,
       baseUrl,
-      ...(s.headers ? { headers: s.headers } : {}),
       auth: {
         apiKey: {
           name: s.name ?? s.id,
-          resolve: async ({ credential }) => ({
-            auth: credential?.key ? { apiKey: credential.key } : {},
-            ...(credential?.env ? { env: credential.env } : {}),
-          }),
+          resolve: async ({ credential }) => {
+            // Merge spec.headers and credential.headers in one place (with
+            // credential.headers winning) so chat and model-listing requests
+            // always apply identical precedence.
+            const headers = mergeHeaderMaps(s.headers, credential?.headers);
+            return {
+              auth: {
+                ...(credential?.key ? { apiKey: credential.key } : {}),
+                ...(headers ? { headers } : {}),
+              },
+              ...(credential?.env ? { env: credential.env } : {}),
+            };
+          },
         },
       },
       models: fixed,
-      ...(LISTING_APIS.has(s.api) ? { fetchModels: ({ credential, signal }) => listModels(s, credential, signal) } : {}),
+      ...(LISTING_APIS.has(s.api)
+        ? {
+            fetchModels: async ({ credential, signal }) => {
+              // pi-ai's resolveRefreshCredential strips extra fields like
+              // `headers`, keeping only `{type, key, env}`; read them live.
+              const stored = await credentials.read(s.id);
+              return listModels(
+                s,
+                stored?.headers ? { ...credential, headers: stored.headers } : credential,
+                signal,
+              );
+            },
+          }
+        : {}),
       api: api(),
     }));
     customSpecs.set(s.id, s);
@@ -327,8 +377,14 @@ export async function probeModels(spec, credential) {
 
 /** `GET {baseUrl}/models` of an OpenAI-compatible endpoint, as pi-ai models. */
 async function listModels(spec, credential, signal) {
-  const headers = { accept: 'application/json', ...(spec.headers ?? {}) };
-  if (credential?.key) headers.authorization = `Bearer ${credential.key}`;
+  // Built via Headers.set() so case-insensitive names override rather than
+  // concatenate (e.g. a custom Authorization replaces the default Bearer header,
+  // matching OpenAI/Anthropic SDK precedence on chat requests).
+  const headers = new Headers({ accept: 'application/json' });
+  if (credential?.key) headers.set('authorization', `Bearer ${credential.key}`);
+  for (const [k, v] of Object.entries(mergeHeaderMaps(spec.headers, credential?.headers) ?? {})) {
+    headers.set(k, v);
+  }
   const res = await fetch(`${spec.baseUrl}/models`, { headers, signal });
   if (!res.ok) throw new Error(`${spec.baseUrl}/models: HTTP ${res.status}`);
   const body = await res.json();
@@ -384,7 +440,6 @@ export function resolveModel(ref) {
   if (spec) {
     return {
       id: ref.id, name: ref.id, api: spec.api, provider: spec.id, baseUrl: spec.baseUrl,
-      ...(spec.headers ? { headers: spec.headers } : {}),
       reasoning: false, input: ['text', 'image'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: 128000, maxTokens: 16384,
     };

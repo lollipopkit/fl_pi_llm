@@ -255,9 +255,9 @@ abstract final class Llm {
 
   /// The providers and keys as the stores hold them, however they got
   /// there: a sync or a restore writes the stores and nothing else. The
-  /// models of a provider whose key changed are listed again, and every
-  /// provider's when the providers did. Once for writes close together. A
-  /// sign-in kept on this device, which the runtime writes itself, is not
+  /// models of a provider whose key or headers changed are listed again, and
+  /// every provider's when the providers did. Once for writes close together.
+  /// A sign-in kept on this device, which the runtime writes itself, is not
   /// one of them.
   static void _followStores() {
     void edited({String? key}) {
@@ -279,8 +279,15 @@ abstract final class Llm {
           return;
         }
         try {
-          if (providers) await applyCustomProviders();
-          await refresh(only: providers ? null : keys);
+          if (providers) {
+            await applyCustomProviders();
+            await refresh();
+          }
+          // Only providers whose credentials/headers changed bypass the model
+          // list cache TTL; unrelated providers keep normal caching.
+          if (keys.isNotEmpty) {
+            await refresh(only: keys, force: true);
+          }
         } catch (e, s) {
           Loggers.app.warning('Providers edited elsewhere', e, s);
         }

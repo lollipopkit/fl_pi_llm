@@ -296,6 +296,20 @@ class LlmLocalizationsRu extends LlmLocalizations {
   String get thinkingEffort => 'Глубина рассуждений';
 
   @override
+  String get providerHeaders => 'Пользовательские заголовки';
+
+  @override
+  String get providerHeadersInvalid =>
+      'Заголовку нужны корректные имя и значение, имена не должны повторяться.';
+
+  @override
+  String get providerHeadersInsecure =>
+      'Заголовки отклоняются для незашифрованного http-адреса, если выше не разрешён обычный HTTP.';
+
+  @override
+  String get providerAddHeader => 'Добавить заголовок';
+
+  @override
   String get mcpHeaders => 'Заголовки';
 
   @override

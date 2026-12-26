@@ -307,6 +307,20 @@ class LlmLocalizationsIt extends LlmLocalizations {
   String get thinkingEffort => 'Intensità del ragionamento';
 
   @override
+  String get providerHeaders => 'Intestazioni personalizzate';
+
+  @override
+  String get providerHeadersInvalid =>
+      'Un\'intestazione deve avere un nome e un valore validi e nessun nome può ripetersi.';
+
+  @override
+  String get providerHeadersInsecure =>
+      'Le intestazioni vengono rifiutate su un indirizzo http non crittografato a meno che HTTP non crittografato non sia consentito sopra.';
+
+  @override
+  String get providerAddHeader => 'Aggiungi intestazione';
+
+  @override
   String get mcpHeaders => 'Intestazioni';
 
   @override
