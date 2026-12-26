@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm/fl_pi_llm.dart';
 import 'package:fl_pi_llm_ui/src/config.dart';
@@ -5,6 +7,7 @@ import 'package:fl_pi_llm_ui/src/core/chats.dart';
 import 'package:fl_pi_llm_ui/src/core/llm.dart';
 import 'package:fl_pi_llm_ui/src/store/stores.dart';
 import 'package:fl_pi_llm_ui/src/tools/tool.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// How this app's tool calls are approved: the stored [LlmPermissions],
 /// decided by [LlmPermissionRules] — the logic a monitor's Agent mode decides
@@ -36,13 +39,37 @@ abstract final class LlmApprovals {
     final claimed = tool?.effectFor(call.args, call.sessionId) ?? (mcp?.destructive ?? false ? LlmEffect.danger : LlmEffect.change);
     final command = tool?.shellCommand(call.args);
     final shell = tool?.targetShell(call.args, call.sessionId) ?? LlmShell.any;
-    final subject = command ?? '${call.name} ${tool?.summary(call.args) ?? call.args}';
     return switch (LlmPermissionRules.decide(p, p.mode, command: command, shell: shell, claimed: claimed)) {
       LlmRun() => (decided: const LlmApproval.allow(), remembered: false),
       LlmDeny(:final message) => (decided: LlmApproval.deny(message), remembered: false),
       LlmAsk(:final danger, :final byRule) => (decided: null, remembered: !danger && !byRule),
-      LlmJudge() => (decided: await _judge(call.sessionId, p, subject, claimed), remembered: true),
+      LlmJudge() => (
+        decided: switch (judged(call, command: command)) {
+          final subject? => await _judge(call.sessionId, p, subject, claimed),
+          null => null,
+        },
+        remembered: true,
+      ),
     };
+  }
+
+  /// How much of a call the judge is shown (`permissions::judge_input`).
+  static const _maxJudged = 4000;
+
+  /// What the judge is shown of [call]: all that it was given, where the card
+  /// has a line for it. A file's name says nothing of what is written to it,
+  /// and a command nothing of the machine it is for. Null for more than the
+  /// judge reads, which leaves the call to the user.
+  @visibleForTesting
+  static String? judged(LlmToolCall call, {String? command}) {
+    final args = command == null
+        ? call.args
+        : {
+            for (final MapEntry(:key, :value) in call.args.entries)
+              if (value != command) key: value,
+          };
+    final subject = '${command ?? call.name} ${jsonEncode(args)}';
+    return subject.runes.length > _maxJudged ? null : subject;
   }
 
   /// The auto mode judge, on the chat's model. No verdict asks.
