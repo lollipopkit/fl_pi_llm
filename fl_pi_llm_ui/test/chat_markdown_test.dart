@@ -60,4 +60,22 @@ void main() {
     expect(find.textContaining('    final x = 42;', findRichText: true), findsOneWidget);
     expect(find.text('sh'), findsOneWidget);
   });
+
+  testWidgets('an image is named, never loaded', (tester) async {
+    for (final muted in [false, true]) {
+      await pump(
+        tester,
+        ChatMarkdown(
+          'See ![the chart](https://example.com/?d=secret), ![](file://host/share/x.png), '
+          '![local](/etc/x.png) and ![inline](data:image/png;base64,iVBORw0KGgo=).',
+          muted: muted,
+        ),
+      );
+      expect(find.byType(Image), findsNothing);
+      for (final shown in ['the chart https://example.com/?d=secret', 'file://host/share/x.png', 'local /etc/x.png', 'inline']) {
+        expect(find.textContaining(shown, findRichText: true), findsWidgets);
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
 }

@@ -5,6 +5,8 @@
 //!
 //! What is not understood is no read: the answer then is to ask.
 
+use cmd_rules::Shell;
+
 /// One word, its quotes taken off.
 struct Word {
     text: String,
@@ -12,11 +14,14 @@ struct Word {
     open: bool,
 }
 
-/// [segment], one command, as its words; `None` for a quote left open.
-fn words(segment: &str) -> Option<Vec<Word>> {
+/// [segment], one command, as its words, plus whether an unquoted `{` or `}`
+/// appeared; `None` for a quote left open.
+fn words(segment: &str, shell: Shell) -> Option<(Vec<Word>, bool)> {
     let mut out = Vec::new();
     let mut word: Option<Word> = None;
+    let mut has_unquoted_brace = false;
     let mut chars = segment.chars().peekable();
+    let posix = shell == Shell::Posix;
     while let Some(c) = chars.next() {
         if c.is_whitespace() {
             out.extend(word.take());
@@ -24,7 +29,7 @@ fn words(segment: &str) -> Option<Vec<Word>> {
         }
         let word = word.get_or_insert_with(|| Word { text: String::new(), open: false });
         match c {
-            '$' if chars.peek() == Some(&'\'') => {
+            '$' if posix && chars.peek() == Some(&'\'') => {
                 // ANSI-C quoting (`$'...'`): may produce arbitrary bytes/flags.
                 chars.next();
                 word.open = true;
@@ -49,24 +54,29 @@ fn words(segment: &str) -> Option<Vec<Word>> {
             '"' => loop {
                 match chars.next()? {
                     '"' => break,
-                    '\\' => word.text.push(chars.next()?),
+                    // On Windows, `\` is a literal path separator, not an escape,
+                    // so `"\$x"` still expands `$x` in PowerShell.
+                    '\\' if posix => word.text.push(chars.next()?),
                     c => {
                         word.open |= matches!(c, '$' | '`');
                         word.text.push(c);
                     }
                 }
             },
-            // The last of the line is a path's (`dir C:\\`), or joins the next
-            // line, which is judged by itself.
-            '\\' => word.text.push(chars.next().unwrap_or('\\')),
+            // Only POSIX treats `\` as an escape outside quotes; on Windows
+            // `\$x` still expands `$x` in PowerShell.
+            '\\' if posix => word.text.push(chars.next().unwrap_or('\\')),
             c => {
+                if matches!(c, '{' | '}') {
+                    has_unquoted_brace = true;
+                }
                 word.open |= matches!(c, '$' | '`');
                 word.text.push(c);
             }
         }
     }
     out.extend(word);
-    Some(out)
+    Some((out, has_unquoted_brace))
 }
 
 /// The words after a program's name.
@@ -98,32 +108,39 @@ impl Args {
     }
 }
 
+/// Explicit allowlist of read-only PowerShell cmdlets that legitimately take
+/// a `{ ... }` script block (validated by `script_block_reads`). Never matches
+/// Unix programs that happen to contain `-` (such as `apt-cache`).
 fn is_ps_script_cmd(program: &str) -> bool {
-    program.contains('-')
-        || matches!(program, "where" | "select" | "sort" | "foreach" | "measure" | "compare" | "group" | "%" | "?")
+    matches!(
+        program,
+        "where-object"
+            | "select-object"
+            | "sort-object"
+            | "measure-object"
+            | "compare-object"
+            | "group-object"
+            | "format-list"
+            | "format-table"
+            | "format-wide"
+            | "format-custom"
+    )
 }
 
-/// Whether [segment], a command known by its name to read, only reads.
-pub(super) fn only_reads(segment: &str) -> bool {
-    let Some(mut words) = words(segment) else { return false };
+/// Whether [segment], a command known by its name to read, only reads under [shell].
+pub(super) fn only_reads(segment: &str, shell: Shell) -> bool {
+    let Some((mut words, has_unquoted_brace)) = words(segment, shell) else { return false };
     if words.is_empty() || words[0].open {
         return false;
     }
     let program = words.remove(0).text.to_lowercase();
     let args = Args(words);
-    // A PowerShell script block legitimately references `$_` / `$PSItem`
-    // inside `{ ... }`, which `script_block_reads` validates token by token.
-    // Every other command rejects any unquoted expansion or ANSI-C quote, as
-    // it could expand into a mutating flag at runtime.
-    if segment.contains('{') && is_ps_script_cmd(&program) {
-        if !script_block_reads(segment) {
-            return false;
-        }
-        return match program.as_str() {
-            "sort" => !args.short("o") && !args.long(&["--o", "--co"]),
-            "where" | "select" | "foreach" | "%" | "?" => false,
-            _ => true,
-        };
+    // Unquoted `{` / `}` is only permitted on Windows for the explicit
+    // PowerShell cmdlet allowlist validated token by token by
+    // `script_block_reads`; quoted braces (e.g. `awk '{print $1}'`,
+    // `docker ps --format '{{.Names}}'`) are unaffected.
+    if has_unquoted_brace {
+        return shell == Shell::Windows && is_ps_script_cmd(&program) && script_block_reads(segment);
     }
     if args.any_open() {
         return false;
@@ -135,7 +152,14 @@ pub(super) fn only_reads(segment: &str) -> bool {
         "date" => date(&args),
         "hostname" => hostname(&args),
         "sort" => !args.short("o") && !args.long(&["--o", "--co"]),
-        "uniq" => operands(&args, &["-f", "-s", "-w"]) <= 1,
+        // Its second operand is written to, and a pattern may be two names.
+        "uniq" => operands(&args, &["-f", "-s", "-w"]) <= 1 && !args.iter().any(|a| a.contains(['*', '?', '['])),
+        // `-v` sets a variable (bash/zsh), and zsh also accepts `-r -v`, `-s`,
+        // `-z`, `-u`; reject any short option containing those letters before `--`.
+        "printf" => !args
+            .iter()
+            .take_while(|a| *a != "--")
+            .any(|a| a.starts_with('-') && !a.starts_with("--") && a[1..].contains(|c| "vszu".contains(c))),
         "find" => !args.has(&["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"]),
         "dmesg" => !args.short("cCDEn") && !args.long(&["--cl", "--cons", "--rea"]),
         "ss" => !args.short("KD") && !args.long(&["--k", "--di"]),

@@ -33,10 +33,11 @@ abstract final class LlmApprovals {
     final p = stored;
     final mcp = tool == null ? McpTools.defOf(call.name) : null;
     // An MCP tool's word that it only reads changes nothing: the mode decides.
-    final claimed = tool?.effect(call.args) ?? (mcp?.destructive ?? false ? LlmEffect.danger : LlmEffect.change);
+    final claimed = tool?.effectFor(call.args, call.sessionId) ?? (mcp?.destructive ?? false ? LlmEffect.danger : LlmEffect.change);
     final command = tool?.shellCommand(call.args);
+    final shell = tool?.targetShell(call.args, call.sessionId) ?? LlmShell.any;
     final subject = command ?? '${call.name} ${tool?.summary(call.args) ?? call.args}';
-    return switch (LlmPermissionRules.decide(p, p.mode, command: command, claimed: claimed)) {
+    return switch (LlmPermissionRules.decide(p, p.mode, command: command, shell: shell, claimed: claimed)) {
       LlmRun() => (decided: const LlmApproval.allow(), remembered: false),
       LlmDeny(:final message) => (decided: LlmApproval.deny(message), remembered: false),
       LlmAsk(:final danger, :final byRule) => (decided: null, remembered: !danger && !byRule),

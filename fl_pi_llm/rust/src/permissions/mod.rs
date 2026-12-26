@@ -27,7 +27,7 @@ pub mod risk;
 pub use cmd_rules as rules;
 
 use risk::{self as command_risk, CommandRisk};
-use rules::{self as command_rules, CommandRules, RuleVerdict};
+use rules::{self as command_rules, CommandRules, RuleVerdict, Shell};
 
 pub const MAX_PROSE: usize = 64;
 pub const MAX_PROSE_LEN: usize = 2000;
@@ -147,9 +147,9 @@ impl Effect {
         }
     }
 
-    /// [claimed], raised to what [command] looks like.
-    pub fn of_command(claimed: Effect, command: &str) -> Effect {
-        claimed.max(Effect::of(command_risk::classify(command)))
+    /// [claimed], raised to what [command] looks like to [shell].
+    pub fn of_command(claimed: Effect, command: &str, shell: Shell) -> Effect {
+        claimed.max(Effect::of(command_risk::classify(command, shell)))
     }
 
     pub fn as_str(self) -> &'static str {
@@ -175,11 +175,11 @@ pub enum Decision {
     Judge,
 }
 
-/// What becomes of [command] (none for a tool that runs no shell command)
-/// of [effect], in a task picked to run in [picked]. [approved]: a plan the
-/// person approved lists it word for word.
-pub fn decide(p: &Permissions, picked: Mode, command: Option<&str>, effect: Effect, approved: bool) -> Decision {
-    let verdict = command.map_or(RuleVerdict::None, |c| p.rules.verdict(c));
+/// What becomes of [command] (none for a tool that runs no shell command), given
+/// to [shell], of [effect], in a task picked to run in [picked]. [approved]: a
+/// plan the person approved lists it word for word.
+pub fn decide(p: &Permissions, picked: Mode, command: Option<&str>, shell: Shell, effect: Effect, approved: bool) -> Decision {
+    let verdict = command.map_or(RuleVerdict::None, |c| p.rules.verdict(c, shell));
     if let RuleVerdict::Deny(rule) = verdict {
         return Decision::Deny { rule };
     }
@@ -188,7 +188,7 @@ pub fn decide(p: &Permissions, picked: Mode, command: Option<&str>, effect: Effe
         danger: effect == Effect::Danger,
         by_rule: ask_rule,
         // An ask rule outranks any allow rule: nothing to offer.
-        allow_rule: if ask_rule { None } else { command.and_then(command_rules::suggest) },
+        allow_rule: if ask_rule { None } else { command.and_then(|c| command_rules::suggest(c, shell)) },
     };
     match p.mode_for(picked) {
         // Bypass: only the operator's ask rules stop it.
@@ -444,7 +444,7 @@ mod tests {
         p.rules.deny.push("rm -rf *".into());
         p.rules.ask.push("systemctl stop *".into());
         p.rules.allow.push("systemctl restart nginx".into());
-        let d = |m: Mode, c: &str, e: Effect| decide(&p, m, Some(c), Effect::of_command(e, c), false);
+        let d = |m: Mode, c: &str, e: Effect| decide(&p, m, Some(c), Shell::Posix, Effect::of_command(e, c, Shell::Posix), false);
         assert_eq!(d(Mode::Bypass, "rm -rf /srv", Effect::Change), Decision::Deny { rule: "rm -rf *".into() });
         assert!(matches!(d(Mode::Bypass, "systemctl stop nginx", Effect::Change), Decision::Ask { .. }));
         assert_eq!(d(Mode::Manual, "systemctl restart nginx", Effect::Change), Decision::Run);
@@ -460,12 +460,12 @@ mod tests {
         // A claimed read is raised to what the command looks like.
         assert!(matches!(d(Mode::Manual, "mkfs.ext4 /dev/sdb", Effect::Read), Decision::Ask { danger: true, .. }));
         // Approved in a plan.
-        assert_eq!(decide(&p, Mode::Manual, Some("touch /etc/x"), Effect::Change, true), Decision::Run);
+        assert_eq!(decide(&p, Mode::Manual, Some("touch /etc/x"), Shell::Posix, Effect::Change, true), Decision::Run);
         // Not a shell command: the mode alone.
-        assert!(matches!(decide(&p, Mode::Manual, None, Effect::Read, false), Decision::Ask { .. }));
-        assert!(matches!(decide(&p, Mode::Manual, None, Effect::Change, false), Decision::Ask { allow_rule: None, .. }));
+        assert!(matches!(decide(&p, Mode::Manual, None, Shell::Posix, Effect::Read, false), Decision::Ask { .. }));
+        assert!(matches!(decide(&p, Mode::Manual, None, Shell::Posix, Effect::Change, false), Decision::Ask { allow_rule: None, .. }));
         p.disable_bypass = true;
-        assert!(matches!(decide(&p, Mode::Bypass, Some("touch /etc/x"), Effect::Change, false), Decision::Ask { .. }));
+        assert!(matches!(decide(&p, Mode::Bypass, Some("touch /etc/x"), Shell::Posix, Effect::Change, false), Decision::Ask { .. }));
     }
 
     #[test]
