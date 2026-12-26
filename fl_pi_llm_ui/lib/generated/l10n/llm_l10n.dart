@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
 import 'package:intl/intl.dart' as intl;
 
 import 'llm_l10n_az.dart';
@@ -92,8 +92,7 @@ abstract class LlmLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -101,9 +100,7 @@ abstract class LlmLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -612,6 +609,36 @@ abstract class LlmLocalizations {
   /// In en, this message translates to:
   /// **'Thinking effort'**
   String get thinkingEffort;
+
+  /// No description provided for @providerHeaders.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom headers'**
+  String get providerHeaders;
+
+  /// No description provided for @providerHeadersTip.
+  ///
+  /// In en, this message translates to:
+  /// **'Optional, sent with model listings and chat requests, such as a header this endpoint requires. Kept with the provider\'s key, and sent only to this endpoint.'**
+  String get providerHeadersTip;
+
+  /// No description provided for @providerHeadersInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'A header needs a name of letters, digits and dashes and a value, and no name may repeat.'**
+  String get providerHeadersInvalid;
+
+  /// No description provided for @providerHeadersInsecure.
+  ///
+  /// In en, this message translates to:
+  /// **'Headers are refused on a plain http address unless plain HTTP is allowed above.'**
+  String get providerHeadersInsecure;
+
+  /// No description provided for @providerAddHeader.
+  ///
+  /// In en, this message translates to:
+  /// **'Add header'**
+  String get providerAddHeader;
 
   /// No description provided for @mcpHeaders.
   ///

@@ -23,6 +23,12 @@ class MockServer {
   final Duration delay;
   final requests = <Map<String, Object?>>[];
   final authHeaders = <String?>[];
+  final customHeaders = <String?>[];
+
+  void _note(HttpRequest req) {
+    authHeaders.add(req.headers.value('authorization'));
+    customHeaders.add(req.headers.value('x-custom'));
+  }
   var stalls = 0;
   var silent = 0;
 
@@ -32,7 +38,7 @@ class MockServer {
     _server.listen((req) async {
       // An endpoint that sends its caller elsewhere.
       if (req.uri.path.startsWith('/moved/')) {
-        authHeaders.add(req.headers.value('authorization'));
+        _note(req);
         req.response
           ..statusCode = HttpStatus.found
           ..headers.set(HttpHeaders.locationHeader, '$baseUrl/models');
@@ -40,7 +46,7 @@ class MockServer {
         return;
       }
       if (req.method == 'GET' && req.uri.path.endsWith('/models')) {
-        authHeaders.add(req.headers.value('authorization'));
+        _note(req);
         req.response
           ..headers.contentType = ContentType.json
           ..write(jsonEncode({
@@ -63,7 +69,7 @@ class MockServer {
         return;
       }
       requests.add(body);
-      authHeaders.add(req.headers.value('authorization'));
+      _note(req);
       final msgs = (body['messages'] as List).cast<Map>();
       final hasTool = msgs.any((m) => m['role'] == 'tool');
       final isSummary = msgs.any((m) => jsonEncode(m['content']).contains('<conversation>'));
@@ -807,6 +813,22 @@ void main() {
     expect(await llm.refreshModels(providers: ['mock']), contains('mock'));
     final m = (await llm.providers()).firstWhere((p) => p.id == 'mock');
     expect(m.models, isEmpty);
+  });
+
+  test('custom headers ride on listing, probing and chat requests', () async {
+    final headed = mockProvider(server).withHeaders(const {'X-Custom': 'yes'});
+    await llm.setCustomProviders([headed]);
+    expect(await llm.refreshModels(providers: ['mock'], force: true), isEmpty);
+    expect(server.customHeaders.last, 'yes', reason: 'the model listing carried it');
+
+    final s = await llm.openSession(id: 'headed', model: mock);
+    expect((await s.prompt('hi')).status, 'completed');
+    expect(server.customHeaders.last, 'yes', reason: 'the chat request carried it');
+    await s.close();
+
+    final listed = await llm.listModels(headed, credential: LlmCredential.apiKey('sk-probe'));
+    expect(listed, isNotEmpty);
+    expect(server.customHeaders.last, 'yes', reason: 'the probe carried it');
   });
 
   test('an endpoint being set up lists its models without being registered', () async {

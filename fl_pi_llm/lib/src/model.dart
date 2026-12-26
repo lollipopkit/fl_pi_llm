@@ -139,7 +139,12 @@ final class LlmCustomProvider {
     name: j['name'] as String? ?? j['id'] as String,
     api: LlmApi.fromWire(j['api'] as String?) ?? LlmApi.openaiCompletions,
     baseUrl: j['baseUrl'] as String,
-    headers: (j['headers'] as Map?)?.cast<String, String>(),
+    headers: j['headers'] is Map
+        ? {
+            for (final MapEntry(:key, :value) in (j['headers'] as Map).entries)
+              if (key is String && value is String) key: value,
+          }
+        : null,
     models: (j['models'] as List?)?.cast<String>(),
     allowInsecure: j['allowInsecure'] as bool? ?? false,
   );
@@ -150,7 +155,28 @@ final class LlmCustomProvider {
 
   /// Including the version segment the API expects, e.g. `.../v1`.
   final String baseUrl;
+
+  /// Extra request headers, sent with model listings and chat requests:
+  /// what an endpoint that requires one (a gateway routing by it, say)
+  /// needs before it answers at all. A value may be a secret, so an app
+  /// keeps it with the provider's key, not in the stored provider.
   final Map<String, String>? headers;
+
+  /// This provider with [headers] in place of its own (null or empty
+  /// keeps them): where an app's stored headers rejoin the spec it
+  /// hands the runtime.
+  LlmCustomProvider withHeaders(Map<String, String>? headers) =>
+      headers == null || headers.isEmpty
+      ? this
+      : LlmCustomProvider(
+          id: id,
+          name: name,
+          api: api,
+          baseUrl: baseUrl,
+          headers: headers,
+          models: models,
+          allowInsecure: allowInsecure,
+        );
 
   /// Model ids. An endpoint that [LlmApi.listsModels] adds its own list to
   /// these; for the other APIs they are the only models.

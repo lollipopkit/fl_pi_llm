@@ -33,6 +33,16 @@ void main() {
     expect(allowed('file:///etc/passwd'), isFalse);
   });
 
+  test('a custom provider drops non-string header values', () {
+    final p = LlmCustomProvider.fromJson({
+      'id': 'x',
+      'name': 'x',
+      'baseUrl': 'https://x.example/v1',
+      'headers': {'X-Good': 'v', 'X-Bad': 42},
+    });
+    expect(p.headers, {'X-Good': 'v'});
+  });
+
   test('a provider keeps the allowance through storage', () {
     const p = LlmCustomProvider(
       id: 'lan',
