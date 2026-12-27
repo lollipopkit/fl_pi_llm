@@ -302,6 +302,20 @@ class LlmLocalizationsNl extends LlmLocalizations {
   String get thinkingEffort => 'Denkinspanning';
 
   @override
+  String get providerHeaders => 'Aangepaste headers';
+
+  @override
+  String get providerHeadersInvalid =>
+      'Een header heeft een geldige naam en waarde nodig, en geen enkele naam mag worden herhaald.';
+
+  @override
+  String get providerHeadersInsecure =>
+      'Headers worden geweigerd op een onversleuteld http-adres tenzij onversleuteld HTTP hierboven is toegestaan.';
+
+  @override
+  String get providerAddHeader => 'Header toevoegen';
+
+  @override
   String get mcpHeaders => 'Headers';
 
   @override

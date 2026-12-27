@@ -221,7 +221,7 @@ final class FlPiLlm {
       return [
         for (final m in await _request('providers.probe', {
           'provider': provider.toJson(),
-          'credential': ?credential?.json,
+          'credential': ?credential?.toWireJson(),
         }) as List)
           LlmModelInfo((m as Map).cast<String, Object?>()),
       ];
@@ -544,6 +544,19 @@ final class FlPiLlm {
   /// hands over the decompressed body, so these would describe something else.
   static const _hopHeaders = {'content-length', 'content-encoding', 'transfer-encoding'};
 
+  /// Transport-level headers that callers must not override on outbound fetches.
+  static const _forbiddenRequestHeaders = {
+    'host',
+    'content-length',
+    'transfer-encoding',
+    'connection',
+    'keep-alive',
+    'te',
+    'trailer',
+    'upgrade',
+    'proxy-connection',
+  };
+
   Future<void> _fetch(int callId, Map<String, Object?> p, Uint8List? body) async {
     final uri = Uri.parse(p['url'] as String);
     if (!fetchAllowed(uri, {..._insecureOrigins, ..._probeOrigins})) {
@@ -575,7 +588,7 @@ final class FlPiLlm {
     try {
       final headers = (p['headers'] as Map?)?.cast<String, Object?>() ?? const {};
       for (final MapEntry(:key, :value) in headers.entries) {
-        if (key == 'host' || key == 'content-length') continue;
+        if (_forbiddenRequestHeaders.contains(key.toLowerCase())) continue;
         req.headers.set(key, '$value', preserveHeaderCase: true);
       }
       if (body != null) {
@@ -667,7 +680,7 @@ final class FlPiLlm {
     final id = p['providerId'] as String?;
     switch (op) {
       case 'auth.read':
-        return (await _credentials.read(id!))?.json;
+        return (await _credentials.read(id!))?.toWireJson();
       case 'auth.list':
         return [
           for (final pid in await _credentials.list()) {'providerId': pid, 'type': 'api_key'},

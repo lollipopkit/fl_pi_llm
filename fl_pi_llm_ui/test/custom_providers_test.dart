@@ -29,6 +29,21 @@ void main() {
     expect(LlmStore.isProviderKey('defaultModel'), isFalse);
   });
 
+  test('a provider is stored without its headers: they live with its key', () {
+    store.putCustomProvider(
+      LlmCustomProvider(
+        id: 'a',
+        name: 'Alpha',
+        api: LlmApi.openaiCompletions,
+        baseUrl: 'https://a.example/v1',
+        headers: const {'X-Custom': 'secret'},
+      ),
+    );
+
+    expect((store.get<Object>('provider.a') as Map)['headers'], isNull);
+    expect(store.customProvider('a')?.headers, isNull);
+  });
+
   test('the list builds before kept is split once, keeping what is here', () {
     store.putCustomProvider(_provider('a', 'Here'));
     store.set('customProviders', [

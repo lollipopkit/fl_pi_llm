@@ -301,6 +301,20 @@ class LlmLocalizationsEs extends LlmLocalizations {
   String get thinkingEffort => 'Esfuerzo de razonamiento';
 
   @override
+  String get providerHeaders => 'Encabezados personalizados';
+
+  @override
+  String get providerHeadersInvalid =>
+      'Un encabezado necesita un nombre y un valor válidos, y ningún nombre puede repetirse.';
+
+  @override
+  String get providerHeadersInsecure =>
+      'Los encabezados se rechazan en una dirección http sin cifrar a menos que arriba se permita HTTP sin cifrar.';
+
+  @override
+  String get providerAddHeader => 'Añadir encabezado';
+
+  @override
   String get mcpHeaders => 'Encabezados';
 
   @override

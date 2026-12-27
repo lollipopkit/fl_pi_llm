@@ -289,6 +289,20 @@ class LlmLocalizationsId extends LlmLocalizations {
   String get thinkingEffort => 'Upaya penalaran';
 
   @override
+  String get providerHeaders => 'Header kustom';
+
+  @override
+  String get providerHeadersInvalid =>
+      'Header memerlukan nama dan nilai yang valid, dan tidak boleh ada nama yang sama.';
+
+  @override
+  String get providerHeadersInsecure =>
+      'Header ditolak pada alamat http tanpa enkripsi kecuali HTTP tanpa enkripsi diizinkan di atas.';
+
+  @override
+  String get providerAddHeader => 'Tambah header';
+
+  @override
   String get mcpHeaders => 'Header';
 
   @override

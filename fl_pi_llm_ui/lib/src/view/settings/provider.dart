@@ -29,6 +29,7 @@ class _ProviderPageState extends State<ProviderPage> {
   late final String _id = widget.args ?? '';
   final _key = TextEditingController();
   final _env = TextEditingController();
+  Map<String, String>? _headers;
   var _stored = false;
   var _allModels = false;
 
@@ -48,6 +49,7 @@ class _ProviderPageState extends State<ProviderPage> {
       setState(() => _stored = true);
       _key.text = c.key ?? '';
       _env.text = c.env?.entries.map((e) => '${e.key}=${e.value}').join('\n') ?? '';
+      _headers = c.headers;
     }, onError: (Object e, StackTrace s) => Loggers.app.warning('Read credential', e, s));
   }
 
@@ -72,13 +74,15 @@ class _ProviderPageState extends State<ProviderPage> {
       for (final line in _env.text.split('\n'))
         if (line.contains('=')) line.substring(0, line.indexOf('=')).trim(): line.substring(line.indexOf('=') + 1).trim(),
     };
-    await Llm.setCredential(_id, LlmCredential.apiKey(key, env: vars.isEmpty ? null : vars));
+    await Llm.setCredential(_id, LlmCredential.apiKey(key, env: vars.isEmpty ? null : vars, headers: _headers));
     if (mounted) setState(() => _stored = true);
     Toast.success(libL10n.success);
     unawaited(_refresh());
   }
 
   Future<void> _deleteKey() async {
+    await _loaded;
+    if (!mounted) return;
     final ok = await context.showSheet<bool>(
       title: llmL10n.deleteKey,
       child: Text(libL10n.askContinue(llmL10n.deleteKey)),
@@ -88,6 +92,7 @@ class _ProviderPageState extends State<ProviderPage> {
     await Llm.setCredential(_id, null);
     _key.clear();
     _env.clear();
+    _headers = null;
     if (mounted) setState(() => _stored = false);
   }
 

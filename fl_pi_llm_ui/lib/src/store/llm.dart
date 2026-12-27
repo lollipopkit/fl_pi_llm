@@ -1,6 +1,5 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm/fl_pi_llm.dart';
-import 'package:fl_pi_llm_ui/src/store/llm_credential.dart';
 
 /// Which models to use, and the providers the user added. Keys are not here:
 /// they are in [LlmCredentialStore].
@@ -39,6 +38,8 @@ final class LlmStore extends SqliteStore {
     return raw is Map ? LlmCustomProvider.fromJson(raw.cast<String, Object?>()) : null;
   }
 
+  /// What is stored for a provider: everything but its custom request headers,
+  /// which live on [LlmCredential.headers] beside its key.
   void putCustomProvider(LlmCustomProvider provider) => set('$_providerPrefix${provider.id}', provider.toStoreJson());
 
   void removeCustomProvider(String id) => remove('$_providerPrefix$id');

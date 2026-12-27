@@ -27,8 +27,8 @@ final class McpSecret {
     if (oauth != null) 'oauth': oauth!.toJson(),
   };
 
-  /// An RFC 9110 field name.
-  static bool isHeaderName(String name) => RegExp(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$").hasMatch(name);
+  /// An allowed RFC 9110 field name.
+  static bool isHeaderName(String name) => HttpHeaderRules.isHeaderName(name);
 }
 
 /// What a sign-in got, and what renewing it takes.

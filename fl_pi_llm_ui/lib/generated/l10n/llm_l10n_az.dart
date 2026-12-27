@@ -308,6 +308,20 @@ class LlmLocalizationsAz extends LlmLocalizations {
   String get thinkingEffort => 'Düşünmə intensivliyi';
 
   @override
+  String get providerHeaders => 'Fərdi başlıqlar';
+
+  @override
+  String get providerHeadersInvalid =>
+      'Başlığın etibarlı adı və dəyəri olmalıdır, heç bir ad təkrarlana bilməz.';
+
+  @override
+  String get providerHeadersInsecure =>
+      'Yuxarıda şifrələnməmiş HTTP-yə icazə verilmədikcə, şifrələnməmiş http ünvanında başlıqlara icazə verilmir.';
+
+  @override
+  String get providerAddHeader => 'Header əlavə et';
+
+  @override
   String get mcpHeaders => 'Headers';
 
   @override

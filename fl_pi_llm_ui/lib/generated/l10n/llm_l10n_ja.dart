@@ -285,6 +285,19 @@ class LlmLocalizationsJa extends LlmLocalizations {
   String get thinkingEffort => '思考レベル';
 
   @override
+  String get providerHeaders => 'カスタムヘッダー';
+
+  @override
+  String get providerHeadersInvalid => 'ヘッダーには有効な名前と値が必要で、名前は重複できません。';
+
+  @override
+  String get providerHeadersInsecure =>
+      '上で平文の HTTP を許可しない限り、平文の http アドレスにはヘッダーを送信できません。';
+
+  @override
+  String get providerAddHeader => 'ヘッダーを追加';
+
+  @override
   String get mcpHeaders => 'ヘッダー';
 
   @override

@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm_ui/src/core/chats.dart';
+import 'package:fl_pi_llm_ui/src/core/http_headers.dart';
 import 'package:fl_pi_llm_ui/src/res/l10n.dart';
 import 'package:fl_pi_llm_ui/src/store/stores.dart';
 import 'package:fl_pi_llm_ui/src/tools/tool.dart';
 import 'package:fl_pi_llm_ui/src/view/section_list.dart';
+import 'package:fl_pi_llm_ui/src/view/settings/headers_editor.dart';
 import 'package:fl_pi_llm_ui/src/view/settings/provider.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -52,14 +54,11 @@ class McpServerPage extends StatefulWidget {
   State<McpServerPage> createState() => _McpServerPageState();
 }
 
-/// A header being edited.
-typedef _Header = ({TextEditingController name, TextEditingController value});
-
 class _McpServerPageState extends State<McpServerPage> {
   static final _store = LlmStores.tool;
 
   late final _url = TextEditingController(text: widget.args);
-  final _headers = <_Header>[];
+  final _headers = <HeaderField>[];
 
   String? get _saved => widget.args;
   String? get _id => _saved == null ? null : McpTools.nameFor(_saved!);
@@ -69,7 +68,7 @@ class _McpServerPageState extends State<McpServerPage> {
     super.initState();
     if (_id case final id?) {
       for (final MapEntry(:key, :value) in McpTools.headersOf(id).entries) {
-        _headers.add(_header(key, value));
+        _headers.add(HeaderField(name: key, value: value));
       }
     }
   }
@@ -78,14 +77,10 @@ class _McpServerPageState extends State<McpServerPage> {
   void dispose() {
     _url.dispose();
     for (final h in _headers) {
-      h.name.dispose();
-      h.value.dispose();
+      h.dispose();
     }
     super.dispose();
   }
-
-  _Header _header([String name = '', String value = '']) =>
-      (name: TextEditingController(text: name), value: TextEditingController(text: value));
 
   String get _address => _url.text.trim();
 
@@ -96,15 +91,10 @@ class _McpServerPageState extends State<McpServerPage> {
 
   /// The headers as typed, or null after saying why they cannot be saved.
   Map<String, String>? _readHeaders() {
-    final out = <String, String>{};
-    for (final h in _headers) {
-      final name = h.name.text.trim(), value = h.value.text.trim();
-      if (name.isEmpty && value.isEmpty) continue;
-      if (!McpSecret.isHeaderName(name) || value.isEmpty || value.contains('\n')) {
-        Toast.warn(llmL10n.mcpHeadersInvalid);
-        return null;
-      }
-      out[name] = value;
+    final out = HttpHeaderRules.parseStrict(_headers.map((h) => h.pair));
+    if (out == null) {
+      Toast.warn(llmL10n.mcpHeadersInvalid);
+      return null;
     }
     if (out.isNotEmpty && !McpAuth.canCarrySecrets(_address)) {
       Toast.warn(llmL10n.mcpInsecure);
@@ -205,25 +195,11 @@ class _McpServerPageState extends State<McpServerPage> {
       header: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final (i, h) in _headers.indexed)
-            Row(
-              children: [
-                Expanded(flex: 2, child: Input(controller: h.name, label: libL10n.name, hint: 'Authorization')),
-                Expanded(flex: 3, child: Input(controller: h.value, label: libL10n.value, obscureText: true)),
-                Btn.icon(
-                  icon: const Icon(Icons.remove_circle_outline, size: 19),
-                  text: libL10n.delete,
-                  onTap: () => setState(() {
-                    final removed = _headers.removeAt(i);
-                    // After the frame: the fields are still in this one.
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      removed.name.dispose();
-                      removed.value.dispose();
-                    });
-                  }),
-                ),
-              ],
-            ),
+          HeaderRows(
+            fields: _headers,
+            nameHint: 'Authorization',
+            onRemove: (i) => setState(() => _headers.removeAt(i).disposeNextFrame()),
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(13, 0, 13, 6),
             child: Text(llmL10n.mcpHeadersTip, style: UIs.text12Grey),
@@ -234,7 +210,7 @@ class _McpServerPageState extends State<McpServerPage> {
         SettingsRow(
           icon: Icons.add,
           title: llmL10n.mcpAddHeader,
-          onTap: () => setState(() => _headers.add(_header())),
+          onTap: () => setState(() => _headers.add(HeaderField())),
         ),
       ],
     );
