@@ -272,11 +272,34 @@ final class MemoryLegacySessions implements LlmLegacySessions {
 /// What the tests' sessions are encrypted with.
 final testKey = Uint8List.fromList(List.filled(32, 7));
 
+final class _SpyCredentials implements LlmCredentials {
+  _SpyCredentials(this._inner);
+
+  final MemoryCredentials _inner;
+  Future<LlmCredential?> Function(String providerId, Future<LlmCredential?> Function() read)? onRead;
+
+  @override
+  Future<LlmCredential?> read(String providerId) {
+    final hook = onRead;
+    if (hook != null) return hook(providerId, () => _inner.read(providerId));
+    return _inner.read(providerId);
+  }
+
+  @override
+  Future<List<String>> list() => _inner.list();
+
+  @override
+  Future<void> write(String providerId, LlmCredential credential) => _inner.write(providerId, credential);
+
+  @override
+  Future<void> delete(String providerId) => _inner.delete(providerId);
+}
+
 void main() {
   late FlPiLlm llm;
   late MockServer server;
   late String dir;
-  final credentials = MemoryCredentials({'mock': LlmCredential.apiKey('sk-test')});
+  final credentials = _SpyCredentials(MemoryCredentials({'mock': LlmCredential.apiKey('sk-test')}));
 
   setUpAll(() async => llm = await FlPiLlm.start(
     key: testKey,
@@ -881,6 +904,60 @@ void main() {
     expect(listed, isNotEmpty);
     expect(server.customHeaders.last, 'probe', reason: 'the probe carried it');
     expect(server.authHeaders.last, 'Custom p');
+  });
+
+  test('refreshModels reads key and headers from the same credential snapshot', () async {
+    addTearDown(() async {
+      credentials.onRead = null;
+      await credentials.write('mock', LlmCredential.apiKey('sk-test'));
+    });
+    await llm.setCustomProviders([mockProvider(server, listed: true)]);
+    var reads = 0;
+    credentials.onRead = (id, _) async {
+      if (id != 'mock') return null;
+      reads++;
+      return reads == 1
+          ? LlmCredential.apiKey('key-A', headers: const {'X-Custom': 'A'})
+          : LlmCredential.apiKey('key-B', headers: const {'X-Custom': 'B'});
+    };
+    expect(await llm.refreshModels(providers: ['mock'], force: true), isEmpty);
+    expect(reads, 2);
+    expect(server.authHeaders.last, 'Bearer key-B');
+    expect(server.customHeaders.last, 'B');
+  });
+
+  test('replacing baseUrl during auth resolution never sends new secrets to the old endpoint', () async {
+    final nextServer = await MockServer.start();
+    addTearDown(() async {
+      credentials.onRead = null;
+      await nextServer.close();
+      await credentials.write('mock', LlmCredential.apiKey('sk-test'));
+    });
+    await llm.setCustomProviders([mockProvider(server)]);
+    await credentials.write('mock', LlmCredential.apiKey('key-old', headers: const {'X-Custom': 'old'}));
+
+    final s = await llm.openSession(id: 'url-race', model: mock);
+    addTearDown(s.close);
+
+    final oldBefore = server.authHeaders.length;
+    var swapped = false;
+    credentials.onRead = (id, read) async {
+      if (id == 'mock' && !swapped) {
+        swapped = true;
+        // Simulate a concurrent baseUrl change + new credential write while
+        // the chat request is suspended on auth.read.
+        await llm.setCustomProviders([mockProvider(nextServer)]);
+        await credentials.write('mock', LlmCredential.apiKey('key-new', headers: const {'X-Custom': 'new'}));
+      }
+      return read();
+    };
+
+    // The in-flight request captured the old provider spec; auth.resolve sees
+    // the spec was replaced and aborts rather than sending key-new to server.
+    final turn = await s.prompt('hi');
+    expect(turn.status, isNot('completed'));
+    expect(server.authHeaders.sublist(oldBefore), isEmpty);
+    expect(server.customHeaders.sublist(oldBefore), isEmpty);
   });
 
   test('an endpoint being set up lists its models without being registered', () async {

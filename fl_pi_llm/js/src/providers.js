@@ -316,6 +316,7 @@ export function setCustomProviders(specs) {
     const { baseUrl } = s;
     const api = CUSTOM_APIS[s.api];
     const fixed = (s.models ?? []).map((m) => toModel(s, { ...m, id: m.id }, undefined));
+    customSpecs.set(s.id, s);
     models.setProvider(createProvider({
       id: s.id,
       name: s.name ?? s.id,
@@ -324,12 +325,19 @@ export function setCustomProviders(specs) {
         apiKey: {
           name: s.name ?? s.id,
           resolve: async ({ credential }) => {
+            // Abort if the provider was replaced or removed while credentials
+            // were being read so new secrets are never paired with an old URL.
+            if (customSpecs.get(s.id) !== s) {
+              throw new Error(`Provider ${s.id} configuration changed`);
+            }
             // Merge spec.headers and credential.headers in one place (with
             // credential.headers winning) so chat and model-listing requests
-            // always apply identical precedence.
+            // always apply identical precedence. Returning `baseUrl` pins any
+            // in-flight request with a cached model to this spec's endpoint.
             const headers = mergeHeaderMaps(s.headers, credential?.headers);
             return {
               auth: {
+                baseUrl,
                 ...(credential?.key ? { apiKey: credential.key } : {}),
                 ...(headers ? { headers } : {}),
               },
@@ -341,13 +349,17 @@ export function setCustomProviders(specs) {
       models: fixed,
       ...(LISTING_APIS.has(s.api)
         ? {
-            fetchModels: async ({ credential, signal }) => {
+            fetchModels: async ({ signal }) => {
               // pi-ai's resolveRefreshCredential strips extra fields like
-              // `headers`, keeping only `{type, key, env}`; read them live.
+              // `headers`, keeping only `{type, key, env}`; reread once so key
+              // and headers come from the same credential snapshot.
               const stored = await credentials.read(s.id);
+              if (customSpecs.get(s.id) !== s) {
+                throw new Error(`Provider ${s.id} configuration changed`);
+              }
               return listModels(
                 s,
-                stored?.headers ? { ...credential, headers: stored.headers } : credential,
+                stored?.type === 'api_key' ? stored : undefined,
                 signal,
               );
             },
@@ -355,7 +367,6 @@ export function setCustomProviders(specs) {
         : {}),
       api: api(),
     }));
-    customSpecs.set(s.id, s);
   }
 }
 

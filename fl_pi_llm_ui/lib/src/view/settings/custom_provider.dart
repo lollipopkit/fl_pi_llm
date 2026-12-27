@@ -245,6 +245,33 @@ class _CustomProviderPageState extends State<CustomProviderPage> {
     final urlChanged = previous != null && previous.baseUrl != provider.baseUrl;
     final (_, err) = await context.showLoadingSheet(
       fn: () async {
+        Future<void> rollback() async {
+          if (urlChanged) {
+            try {
+              await Llm.setCredential(_id, null);
+            } catch (e, s) {
+              Loggers.app.warning('Clear credential during rollback', e, s);
+            }
+          }
+          try {
+            if (previous != null) {
+              LlmStores.llm.putCustomProvider(previous);
+            } else {
+              LlmStores.llm.removeCustomProvider(_id);
+            }
+            await Llm.applyCustomProviders();
+          } catch (e, s) {
+            Loggers.app.warning('Rollback custom provider', e, s);
+          }
+          if (!urlChanged || _loadedCredential != null) {
+            try {
+              await Llm.setCredential(_id, _loadedCredential);
+            } catch (e, s) {
+              Loggers.app.warning('Rollback custom provider credential', e, s);
+            }
+          }
+        }
+
         if (urlChanged) {
           // Changing baseUrl: clear credentials before switching the live
           // runtime spec so neither old secrets go to the new URL nor new
@@ -255,28 +282,20 @@ class _CustomProviderPageState extends State<CustomProviderPage> {
             await Llm.applyCustomProviders();
             await Llm.setCredential(_id, nextCredential);
           } catch (_) {
-            LlmStores.llm.putCustomProvider(previous);
-            await Llm.applyCustomProviders();
-            if (_loadedCredential case final prevCred?) {
-              await Llm.setCredential(_id, prevCred);
-            }
+            await rollback();
             rethrow;
           }
         } else {
-          LlmStores.llm.putCustomProvider(provider);
           try {
+            LlmStores.llm.putCustomProvider(provider);
             // An endpoint without a key (a local server) still gets a
             // credential: that is what makes a provider usable.
             await Llm.setCredential(_id, nextCredential);
+            await Llm.applyCustomProviders();
           } catch (_) {
-            if (previous != null) {
-              LlmStores.llm.putCustomProvider(previous);
-            } else {
-              LlmStores.llm.removeCustomProvider(_id);
-            }
+            await rollback();
             rethrow;
           }
-          await Llm.applyCustomProviders();
         }
       },
     );
