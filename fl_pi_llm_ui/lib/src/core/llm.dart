@@ -109,6 +109,14 @@ abstract final class Llm {
   static Future<List<Map<String, Object?>>> redactionRules() =>
       FlPiLlm.redactionRules(externalLibrary: _config?.externalLibrary);
 
+  /// Loads the native library the permission rules are read and checked by,
+  /// with the [ExternalLibrary] given to [init]: a settings page may need it
+  /// before a runtime starts. Cached; a load that failed is tried again.
+  static Future<void> ensureLoaded() {
+    final config = _config ?? (throw StateError('Llm.init() has not completed'));
+    return FlPiLlm.loadLibrary(externalLibrary: config.externalLibrary);
+  }
+
   /// [redact] with this package's own handles added.
   ///
   /// [LlmSecrets] issues `sec_…` here, so it is this layer that has to say
