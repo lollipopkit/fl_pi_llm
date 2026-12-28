@@ -292,6 +292,28 @@ function outputLimit(listed, contextWindow) {
   return Math.max(1, Math.min(Math.max(1024, Math.min(n, MAX_OUTPUT)), Math.floor(contextWindow / 4)));
 }
 
+/** Recursively sorts object keys and omits `undefined` for stable comparisons. */
+function canonical(v) {
+  if (Array.isArray(v)) return v.map(canonical);
+  if (v && typeof v === 'object') {
+    const out = Object.create(null);
+    for (const k of Object.keys(v).sort()) {
+      if (v[k] !== undefined) out[k] = canonical(v[k]);
+    }
+    return out;
+  }
+  return v;
+}
+
+function specFingerprint(s) {
+  return JSON.stringify(canonical({
+    ...s,
+    name: s.name ?? s.id,
+    headers: stringHeaders(s.headers),
+    models: s.models ?? [],
+  }));
+}
+
 /**
  * Registers (or replaces) the user's custom providers.
  *
@@ -302,21 +324,28 @@ function outputLimit(listed, contextWindow) {
  */
 export function setCustomProviders(specs) {
   // All checked first: a bad one leaves the providers as they were.
-  const checked = specs.map((spec) => {
+  const next = new Map();
+  for (const spec of specs) {
     if (!spec.id) throw new Error('A custom provider needs an id');
-    return normalize(spec);
-  });
-  for (const id of customSpecs.keys()) {
-    if (specs.some((s) => s.id === id)) continue;
+    const normalized = normalize(spec);
+    next.set(normalized.id, normalized);
+  }
+  for (const id of [...customSpecs.keys()]) {
+    if (next.has(id)) continue;
+    customSpecs.delete(id);
     models.deleteProvider(id);
     modelsStore.delete(id).catch(() => {});
   }
-  customSpecs.clear();
-  for (const s of checked) {
+  for (const [id, s] of next) {
+    const prev = customSpecs.get(id);
+    // Preserve unchanged providers so re-applying the list (e.g. adding an
+    // unrelated provider or a sync debounce) neither aborts in-flight auth
+    // resolutions nor drops their cached dynamic model list.
+    if (prev && specFingerprint(prev) === specFingerprint(s)) continue;
     const { baseUrl } = s;
     const api = CUSTOM_APIS[s.api];
     const fixed = (s.models ?? []).map((m) => toModel(s, { ...m, id: m.id }, undefined));
-    customSpecs.set(s.id, s);
+    customSpecs.set(id, s);
     models.setProvider(createProvider({
       id: s.id,
       name: s.name ?? s.id,

@@ -926,6 +926,48 @@ void main() {
     expect(server.customHeaders.last, 'B');
   });
 
+  test('re-applying unchanged custom providers does not abort in-flight requests or drop listed models', () async {
+    final otherServer = await MockServer.start();
+    addTearDown(() async {
+      credentials.onRead = null;
+      await otherServer.close();
+      await llm.setCustomProviders([mockProvider(server)]);
+    });
+    await llm.setCustomProviders([mockProvider(server, listed: true)]);
+    expect(await llm.refreshModels(providers: ['mock'], force: true), isEmpty);
+    final listedBefore = (await llm.providers()).firstWhere((p) => p.id == 'mock').models.map((e) => e.id).toList();
+    expect(listedBefore, containsAll(['mock', 'mock-2', 'mock-served', 'mock-text']));
+
+    final s = await llm.openSession(id: 'unchanged-spec-race', model: mock);
+    addTearDown(s.close);
+
+    var reapplied = false;
+    credentials.onRead = (id, read) async {
+      if (id == 'mock' && !reapplied) {
+        reapplied = true;
+        // Re-apply the same `mock` spec alongside an unrelated provider while
+        // the chat request is suspended on auth.read.
+        await llm.setCustomProviders([
+          mockProvider(server, listed: true),
+          LlmCustomProvider(
+            id: 'other',
+            name: 'Other',
+            api: LlmApi.openaiCompletions,
+            baseUrl: otherServer.baseUrl,
+            models: const ['other-1'],
+          ),
+        ]);
+      }
+      return read();
+    };
+
+    final turn = await s.prompt('hi');
+    expect(reapplied, isTrue);
+    expect(turn.status, 'completed');
+    final listedAfter = (await llm.providers()).firstWhere((p) => p.id == 'mock').models.map((e) => e.id).toList();
+    expect(listedAfter, listedBefore);
+  });
+
   test('replacing baseUrl during auth resolution never sends new secrets to the old endpoint', () async {
     final nextServer = await MockServer.start();
     addTearDown(() async {

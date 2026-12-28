@@ -49,13 +49,18 @@ abstract final class Llm {
   /// starts another.
   @visibleForTesting
   static Future<void> dispose() async {
+    _clearPendingStoreEdits();
     try {
       await _starting;
     } catch (_) {}
     await Future.wait([..._hooks]);
+    _clearPendingStoreEdits();
     final rt = _rt;
     _rt = null;
     running.value = false;
+    try {
+      await _flushing;
+    } catch (_) {}
     await rt?.dispose();
   }
 
@@ -194,12 +199,15 @@ abstract final class Llm {
         _ => Loggers.app.fine('[llm] $msg'),
       },
     );
+    var forceRefresh = false;
     try {
       // TODO: remove with SqliteLegacySessions. Before any chat opens; then
       // in the background, a chat opened meanwhile moved first and waited for.
       rt.legacySessions = const SqliteLegacySessions();
       do {
         _stale = false;
+        if (_keysChanged.isNotEmpty) forceRefresh = true;
+        _clearPendingStoreEdits();
         await _applyCustomProviders(rt);
       } while (_stale);
     } catch (_) {
@@ -220,7 +228,7 @@ abstract final class Llm {
     // changed, and installs nothing.
     unawaited(Skills.check().then<void>((_) {}, onError: (Object e, StackTrace s) => Loggers.app.warning('Check skills', e, s)));
     // The network part runs behind: the cached lists are already usable.
-    unawaited(refresh().catchError((Object e, StackTrace s) {
+    unawaited(refresh(force: forceRefresh).catchError((Object e, StackTrace s) {
       Loggers.app.warning('Refresh models', e, s);
       return const <String, String>{};
     }));
@@ -250,8 +258,16 @@ abstract final class Llm {
   static StreamSubscription<String>? _providersEdited;
   static StreamSubscription<String>? _credentialsEdited;
   static Timer? _storesEdited;
+  static Future<void>? _flushing;
   static bool _providersChanged = false;
   static final _keysChanged = <String>{};
+
+  static void _clearPendingStoreEdits() {
+    _storesEdited?.cancel();
+    _storesEdited = null;
+    _providersChanged = false;
+    _keysChanged.clear();
+  }
 
   /// The providers and keys as the stores hold them, however they got
   /// there: a sync or a restore writes the stores and nothing else. The
@@ -266,31 +282,42 @@ abstract final class Llm {
       } else {
         _keysChanged.add(key);
       }
+      if (_rt == null) {
+        // Nothing is running yet (or the runtime was disposed); the next
+        // `_start()` reads the latest store contents directly.
+        _stale = true;
+        return;
+      }
       _storesEdited?.cancel();
-      _storesEdited = Timer(const Duration(milliseconds: 500), () async {
-        final providers = _providersChanged;
-        final keys = _keysChanged.toList();
-        _providersChanged = false;
-        _keysChanged.clear();
-        // A list another device sent as builds before kept it.
-        if (providers) LlmStores.llm.splitLegacyProviders(StoreCredentials.adopt);
-        if (_rt == null) {
-          _stale = true;
-          return;
-        }
-        try {
-          if (providers) {
-            await applyCustomProviders();
-            await refresh();
+      _storesEdited = Timer(const Duration(milliseconds: 500), () {
+        late final Future<void> run;
+        run = () async {
+          final providers = _providersChanged;
+          final keys = _keysChanged.toList();
+          _providersChanged = false;
+          _keysChanged.clear();
+          if (_rt == null) {
+            _stale = true;
+            return;
           }
-          // Only providers whose credentials/headers changed bypass the model
-          // list cache TTL; unrelated providers keep normal caching.
-          if (keys.isNotEmpty) {
-            await refresh(only: keys, force: true);
+          try {
+            if (providers) {
+              await applyCustomProviders();
+              if (!started) return;
+              await refresh();
+            }
+            // Only providers whose credentials/headers changed bypass the model
+            // list cache TTL; unrelated providers keep normal caching.
+            if (keys.isNotEmpty && started) {
+              await refresh(only: keys, force: true);
+            }
+          } catch (e, s) {
+            Loggers.app.warning('Providers edited elsewhere', e, s);
           }
-        } catch (e, s) {
-          Loggers.app.warning('Providers edited elsewhere', e, s);
-        }
+        }().whenComplete(() {
+          if (identical(_flushing, run)) _flushing = null;
+        });
+        _flushing = run;
       });
     }
 
@@ -319,12 +346,14 @@ abstract final class Llm {
   /// them made outside the stores needs.
   static Future<void> providersChanged() async {
     await applyCustomProviders();
-    // Every custom provider is registered again with only its fixed models:
-    // their listings come back on a refresh, as for any edit.
+    // Unchanged providers keep their dynamic models; newly added or edited
+    // providers fetch theirs on refresh.
     if (started) await refresh();
   }
 
   static Future<void> _applyCustomProviders(FlPiLlm rt) async {
+    // A legacy list another device or backup wrote before boot or during sync.
+    LlmStores.llm.splitLegacyProviders(StoreCredentials.adopt);
     try {
       await rt.setCustomProviders([...LlmStores.llm.customProviders, ?system, ?ConduitProvider.provider]);
     } catch (e, s) {
