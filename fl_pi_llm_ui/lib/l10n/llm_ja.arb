@@ -149,5 +149,10 @@
   "permHardDeny": "ハード拒否",
   "permBuiltIn": "組み込みのルール",
   "permShowDefaults": "組み込みのルール（{n} 件）",
-  "discardUnsaved": "保存していない変更を破棄しますか？"
+  "discardUnsaved": "保存していない変更を破棄しますか？",
+  "voiceInput": "音声入力",
+  "voiceModels": "音声モデル",
+  "voiceMirror": "モデルミラー",
+  "voicePermissionDenied": "マイクの権限が拒否されました",
+  "voiceInstalled": "インストール済み"
 }

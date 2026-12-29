@@ -4,6 +4,7 @@ library;
 
 export 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' show ExternalLibrary;
 
+export 'src/asr.dart';
 export 'src/credentials.dart';
 export 'src/event.dart';
 export 'src/mcp.dart';

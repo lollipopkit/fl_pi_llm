@@ -553,4 +553,19 @@ class LlmLocalizationsJa extends LlmLocalizations {
 
   @override
   String get redactAddAllow => 'Never replace a value';
+
+  @override
+  String get voiceInput => '音声入力';
+
+  @override
+  String get voiceModels => '音声モデル';
+
+  @override
+  String get voiceMirror => 'モデルミラー';
+
+  @override
+  String get voicePermissionDenied => 'マイクの権限が拒否されました';
+
+  @override
+  String get voiceInstalled => 'インストール済み';
 }

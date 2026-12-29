@@ -71,4 +71,8 @@ abstract final class LlmUi {
   /// Null for an app that has none, whose chats are not told about it; a chat
   /// [offers] refuses [Chats.contextGroup] is not told about it either.
   static String? Function(ChatMeta? meta)? appContext;
+
+  /// Domain-specific hotword phrases (e.g. server names, CLI commands) used to
+  /// bias on-device speech recognition in [ComposerBox].
+  static List<String> Function() asrHotwords = () => const [];
 }

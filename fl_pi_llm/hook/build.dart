@@ -54,5 +54,11 @@ void main(List<String> args) async {
     // names only what rustc read, so without this a change to it alone would
     // not run the hook again.
     output.dependencies.add(input.packageRoot.resolve('rust/js/fl_pi_llm.js'));
+    output.dependencies.add(
+      input.packageRoot.resolve('rust/third_party/miniaudio/asr_capture_linux.c'),
+    );
+    output.dependencies.add(
+      input.packageRoot.resolve('rust/third_party/miniaudio/miniaudio.h'),
+    );
   });
 }

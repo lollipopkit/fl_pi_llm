@@ -149,5 +149,10 @@
   "permHardDeny": "Sərt rədd",
   "permBuiltIn": "Daxili qaydalar",
   "permShowDefaults": "Daxili qaydalar ({n})",
-  "discardUnsaved": "Yadda saxlanmamış dəyişikliklər atılsın?"
+  "discardUnsaved": "Yadda saxlanmamış dəyişikliklər atılsın?",
+  "voiceInput": "Səsli giriş",
+  "voiceModels": "Nitq modelləri",
+  "voiceMirror": "Model güzgüsü",
+  "voicePermissionDenied": "Mikrofon icazəsi rədd edildi",
+  "voiceInstalled": "Quraşdırılıb"
 }

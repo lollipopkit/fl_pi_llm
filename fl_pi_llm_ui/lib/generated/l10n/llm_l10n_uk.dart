@@ -570,4 +570,19 @@ class LlmLocalizationsUk extends LlmLocalizations {
 
   @override
   String get redactAddAllow => 'Never replace a value';
+
+  @override
+  String get voiceInput => 'Голосовий ввід';
+
+  @override
+  String get voiceModels => 'Голосові моделі';
+
+  @override
+  String get voiceMirror => 'Дзеркало моделей';
+
+  @override
+  String get voicePermissionDenied => 'Доступ до мікрофона заборонено';
+
+  @override
+  String get voiceInstalled => 'Встановлено';
 }

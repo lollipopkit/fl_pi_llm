@@ -11,6 +11,12 @@ export 'package:fl_pi_llm/fl_pi_llm.dart';
 export 'package:mcp_dart/mcp_dart.dart' show McpError, UnauthorizedError;
 
 export 'generated/l10n/llm_l10n.dart';
+export 'src/asr/apple_engine.dart';
+export 'src/asr/capture.dart';
+export 'src/asr/dictation.dart';
+export 'src/asr/engine.dart';
+export 'src/asr/models.dart';
+export 'src/asr/tinyasr_engine.dart';
 export 'src/config.dart';
 export 'src/core/chats.dart';
 export 'src/core/conduit.dart';
@@ -54,3 +60,4 @@ export 'src/view/settings/redact.dart';
 export 'src/view/settings/skills.dart';
 export 'src/view/settings/tools.dart';
 export 'src/view/started.dart';
+export 'src/view/voice_button.dart';

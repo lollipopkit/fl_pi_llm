@@ -149,5 +149,10 @@
   "permHardDeny": "Refus strict",
   "permBuiltIn": "Règles intégrées",
   "permShowDefaults": "Règles intégrées ({n})",
-  "discardUnsaved": "Abandonner les modifications non enregistrées ?"
+  "discardUnsaved": "Abandonner les modifications non enregistrées ?",
+  "voiceInput": "Saisie vocale",
+  "voiceModels": "Modèles vocaux",
+  "voiceMirror": "Miroir de modèles",
+  "voicePermissionDenied": "Autorisation du microphone refusée",
+  "voiceInstalled": "Installé"
 }

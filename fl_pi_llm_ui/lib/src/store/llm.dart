@@ -92,4 +92,12 @@ final class LlmStore extends SqliteStore {
   /// Whether a device signed in to LK Cloud gets Conduit's models
   /// (`ConduitProvider`).
   late final conduit = propertyDefault('conduit', true);
+
+  /// Selected on-device speech recognition language code (e.g. `zh-Hans`, `en`);
+  /// empty follows the app locale.
+  late final asrLang = propertyDefault('asrLang', '');
+
+  /// Optional custom base URL hosting TinyASR `.gz` model files (defaults to
+  /// Hugging Face `TelegramMessenger/TinyASR/resolve/main/models`).
+  late final asrMirror = propertyDefault('asrMirror', '');
 }

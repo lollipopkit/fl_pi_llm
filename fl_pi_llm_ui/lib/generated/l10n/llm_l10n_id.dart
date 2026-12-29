@@ -563,4 +563,19 @@ class LlmLocalizationsId extends LlmLocalizations {
 
   @override
   String get redactAddAllow => 'Never replace a value';
+
+  @override
+  String get voiceInput => 'Input suara';
+
+  @override
+  String get voiceModels => 'Model suara';
+
+  @override
+  String get voiceMirror => 'Mirror model';
+
+  @override
+  String get voicePermissionDenied => 'Izin mikrofon ditolak';
+
+  @override
+  String get voiceInstalled => 'Terpasang';
 }

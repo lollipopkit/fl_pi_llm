@@ -1,4 +1,5 @@
 .dart_tool/
+.swiftpm/
 pubspec.lock
 pubspec_overrides.yaml
 .DS_Store

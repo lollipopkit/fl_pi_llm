@@ -563,4 +563,19 @@ class LlmLocalizationsTr extends LlmLocalizations {
 
   @override
   String get redactAddAllow => 'Never replace a value';
+
+  @override
+  String get voiceInput => 'Sesli giriş';
+
+  @override
+  String get voiceModels => 'Ses modelleri';
+
+  @override
+  String get voiceMirror => 'Model yansısı';
+
+  @override
+  String get voicePermissionDenied => 'Mikrofon izni reddedildi';
+
+  @override
+  String get voiceInstalled => 'Yüklendi';
 }

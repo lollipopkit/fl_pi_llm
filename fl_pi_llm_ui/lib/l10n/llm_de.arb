@@ -149,5 +149,10 @@
   "permHardDeny": "Hartes Verbot",
   "permBuiltIn": "Eingebaute Regeln",
   "permShowDefaults": "Eingebaute Regeln ({n})",
-  "discardUnsaved": "Ungespeicherte Änderungen verwerfen?"
+  "discardUnsaved": "Ungespeicherte Änderungen verwerfen?",
+  "voiceInput": "Spracheingabe",
+  "voiceModels": "Sprachmodelle",
+  "voiceMirror": "Modell-Mirror",
+  "voicePermissionDenied": "Mikrofonberechtigung verweigert",
+  "voiceInstalled": "Installiert"
 }

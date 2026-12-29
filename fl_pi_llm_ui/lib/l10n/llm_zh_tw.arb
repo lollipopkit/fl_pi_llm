@@ -149,5 +149,10 @@
   "permHardDeny": "硬拒絕",
   "permBuiltIn": "使用內建規則",
   "permShowDefaults": "內建規則（{n} 條）",
-  "discardUnsaved": "放棄未儲存的修改？"
+  "discardUnsaved": "放棄未儲存的修改？",
+  "voiceInput": "語音輸入",
+  "voiceModels": "語音模型",
+  "voiceMirror": "模型鏡像",
+  "voicePermissionDenied": "未取得麥克風權限",
+  "voiceInstalled": "已下載"
 }

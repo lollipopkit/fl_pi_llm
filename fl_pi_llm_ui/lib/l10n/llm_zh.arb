@@ -162,5 +162,10 @@
   "redactNameHint": "用作占位符名称，如 MY_TOKEN",
   "redactEnabled": "替换机密",
   "redactAddRule": "添加规则",
-  "redactAddAllow": "添加例外值"
+  "redactAddAllow": "添加例外值",
+  "voiceInput": "语音输入",
+  "voiceModels": "语音模型",
+  "voiceMirror": "模型镜像",
+  "voicePermissionDenied": "未获得麦克风权限",
+  "voiceInstalled": "已下载"
 }

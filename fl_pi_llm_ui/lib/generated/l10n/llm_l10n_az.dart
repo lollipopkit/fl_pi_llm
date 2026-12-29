@@ -583,4 +583,19 @@ class LlmLocalizationsAz extends LlmLocalizations {
 
   @override
   String get redactAddAllow => 'Never replace a value';
+
+  @override
+  String get voiceInput => 'Səsli giriş';
+
+  @override
+  String get voiceModels => 'Nitq modelləri';
+
+  @override
+  String get voiceMirror => 'Model güzgüsü';
+
+  @override
+  String get voicePermissionDenied => 'Mikrofon icazəsi rədd edildi';
+
+  @override
+  String get voiceInstalled => 'Quraşdırılıb';
 }
