@@ -112,9 +112,9 @@ abstract final class Llm {
   /// Loads the native library the permission rules are read and checked by,
   /// with the [ExternalLibrary] given to [init]: a settings page may need it
   /// before a runtime starts. Cached; a load that failed is tried again.
-  static Future<void> ensureLoaded() {
+  static Future<void> ensureLoaded() async {
     final config = _config ?? (throw StateError('Llm.init() has not completed'));
-    return FlPiLlm.loadLibrary(externalLibrary: config.externalLibrary);
+    await FlPiLlm.loadLibrary(externalLibrary: config.externalLibrary);
   }
 
   /// [redact] with this package's own handles added.
