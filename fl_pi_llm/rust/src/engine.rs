@@ -791,8 +791,6 @@ const SKIP_TOP_LEVEL_KEYS: &[&str] = &[
     "betas",
     "fallbacks",
     "thread",
-    "generationConfig",
-    "generation_config",
     "safetySettings",
     "safety_settings",
     "include",
@@ -819,6 +817,17 @@ const SKIP_TOP_LEVEL_KEYS: &[&str] = &[
     "stopSequences",
     "cache_control",
     "cachePoint",
+];
+
+/// Keys inside `generationConfig` / `generation_config` that embed a JSON
+/// Schema whose free-text descriptions/examples should still be redacted,
+/// while all other generation parameters (`thinking_level`, `stopSequences`,
+/// `responseMimeType`, etc.) remain untouched.
+const GENERATION_SCHEMA_KEYS: &[&str] = &[
+    "responseSchema",
+    "responseJsonSchema",
+    "response_schema",
+    "response_json_schema",
 ];
 
 /// Structural keys inside message, content-block, and tool-call envelopes
@@ -903,8 +912,16 @@ fn redact_top_level(value: &mut serde_json::Value, redactor: &mut Redactor) -> b
                 if SKIP_TOP_LEVEL_KEYS.contains(&key) {
                     continue;
                 }
-                if SCHEMA_TOP_LEVEL_KEYS.contains(&key) {
-                    changed |= redact_schema_text(v, redactor);
+                if matches!(key, "generationConfig" | "generation_config") {
+                    if let serde_json::Value::Object(cfg) = v {
+                        for (ck, cv) in cfg.iter_mut() {
+                            if GENERATION_SCHEMA_KEYS.contains(&ck.as_str()) {
+                                changed |= redact_schema_text(cv, redactor, false);
+                            }
+                        }
+                    }
+                } else if SCHEMA_TOP_LEVEL_KEYS.contains(&key) {
+                    changed |= redact_schema_text(v, redactor, false);
                 } else {
                     changed |= redact_envelope(v, redactor);
                 }
@@ -915,33 +932,38 @@ fn redact_top_level(value: &mut serde_json::Value, redactor: &mut Redactor) -> b
     }
 }
 
-/// Redacts only free-text `description` / `example` / `examples` strings inside
-/// tool or JSON Schema structures, leaving schema keywords, property names, and
-/// type/enum values untouched — including when a schema defines a property
-/// literally named `"description"`.
-fn redact_schema_text(value: &mut serde_json::Value, redactor: &mut Redactor) -> bool {
+/// Redacts only free-text `description` strings and `example` / `examples`
+/// payloads inside tool or JSON Schema structures, leaving schema keywords,
+/// property names, and type/enum values untouched — including when a schema
+/// defines properties literally named `"description"`, `"example"`, or
+/// `"examples"`.
+fn redact_schema_text(
+    value: &mut serde_json::Value,
+    redactor: &mut Redactor,
+    in_properties_map: bool,
+) -> bool {
     match value {
         serde_json::Value::Object(o) => o.iter_mut().fold(false, |any, (k, v)| {
-            let changed = match k.as_str() {
-                "description" | "example" => match v {
-                    serde_json::Value::String(s) => redact_string(s, redactor),
-                    _ => redact_schema_text(v, redactor),
-                },
-                "examples" => match v {
-                    serde_json::Value::Array(items) => items.iter_mut().fold(false, |acc, item| {
-                        let c = match item {
-                            serde_json::Value::String(s) => redact_string(s, redactor),
-                            _ => false,
-                        };
-                        acc | c
-                    }),
-                    _ => redact_schema_text(v, redactor),
-                },
-                _ => redact_schema_text(v, redactor),
+            let changed = if in_properties_map {
+                redact_schema_text(v, redactor, false)
+            } else {
+                match k.as_str() {
+                    "properties" | "patternProperties" | "$defs" | "definitions" => {
+                        redact_schema_text(v, redactor, true)
+                    }
+                    "description" => match v {
+                        serde_json::Value::String(s) => redact_string(s, redactor),
+                        _ => redact_schema_text(v, redactor, false),
+                    },
+                    "example" | "examples" => redact_payload(v, redactor),
+                    _ => redact_schema_text(v, redactor, false),
+                }
             };
             any | changed
         }),
-        serde_json::Value::Array(a) => a.iter_mut().fold(false, |any, v| redact_schema_text(v, redactor) | any),
+        serde_json::Value::Array(a) => {
+            a.iter_mut().fold(false, |any, v| redact_schema_text(v, redactor, false) | any)
+        }
         _ => false,
     }
 }
@@ -971,7 +993,7 @@ fn redact_envelope(value: &mut serde_json::Value, redactor: &mut Redactor) -> bo
                 return false;
             }
             if block_type == Some("tool_addition") {
-                return redact_schema_text(value, redactor);
+                return redact_schema_text(value, redactor, false);
             }
             let is_opaque_data = matches!(
                 block_type,
@@ -992,7 +1014,7 @@ fn redact_envelope(value: &mut serde_json::Value, redactor: &mut Redactor) -> bo
                     continue;
                 }
                 if matches!(key, "tools" | "toolsAdded") {
-                    changed |= redact_schema_text(v, redactor);
+                    changed |= redact_schema_text(v, redactor, false);
                 } else if PAYLOAD_OBJECT_KEYS.contains(&key) {
                     changed |= redact_payload(v, redactor);
                 } else {
@@ -1114,13 +1136,17 @@ mod tests {
                             "path": {
                                 "type": "string",
                                 "description": "Path using MY_SECRET_99",
-                                "example": "MY_SECRET_99",
-                                "examples": ["MY_SECRET_99"]
+                                "example": { "token": "MY_SECRET_99" },
+                                "examples": ["MY_SECRET_99", { "nested": "MY_SECRET_99" }]
                             },
-                            // A property literally named "description" must keep its schema intact.
+                            // Properties literally named "description" / "example" must keep their schemas intact.
                             "description": {
                                 "type": "string",
                                 "description": "Explain MY_SECRET_99"
+                            },
+                            "example": {
+                                "type": "string",
+                                "description": "Sample MY_SECRET_99"
                             }
                         }
                     }
@@ -1169,12 +1195,15 @@ mod tests {
         assert_eq!(out["tools"][0]["function"]["parameters"]["type"], "object");
         assert_eq!(out["tools"][0]["function"]["parameters"]["properties"]["path"]["type"], "string");
         assert_eq!(out["tools"][0]["function"]["parameters"]["properties"]["description"]["type"], "string");
-        // Free-text description / example / examples inside schemas are redacted.
+        assert_eq!(out["tools"][0]["function"]["parameters"]["properties"]["example"]["type"], "string");
+        // Free-text description and object/array-valued example / examples inside schemas are redacted.
         assert!(!out["tools"][0]["function"]["description"].as_str().unwrap().contains("MY_SECRET_99"));
         assert!(!out["tools"][0]["function"]["parameters"]["properties"]["path"]["description"].as_str().unwrap().contains("MY_SECRET_99"));
-        assert!(!out["tools"][0]["function"]["parameters"]["properties"]["path"]["example"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert!(!out["tools"][0]["function"]["parameters"]["properties"]["path"]["example"]["token"].as_str().unwrap().contains("MY_SECRET_99"));
         assert!(!out["tools"][0]["function"]["parameters"]["properties"]["path"]["examples"][0].as_str().unwrap().contains("MY_SECRET_99"));
+        assert!(!out["tools"][0]["function"]["parameters"]["properties"]["path"]["examples"][1]["nested"].as_str().unwrap().contains("MY_SECRET_99"));
         assert!(!out["tools"][0]["function"]["parameters"]["properties"]["description"]["description"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert!(!out["tools"][0]["function"]["parameters"]["properties"]["example"]["description"].as_str().unwrap().contains("MY_SECRET_99"));
 
         assert_eq!(out["messages"][0]["role"], "user");
         assert_eq!(out["messages"][0]["content"][0]["type"], "text");
@@ -1255,9 +1284,17 @@ mod tests {
         assert!(!a_out["messages"][0]["content"][4]["input"]["type"].as_str().unwrap().contains("MY_SECRET_99"));
         assert!(!a_out["messages"][0]["content"][4]["input"]["name"].as_str().unwrap().contains("MY_SECRET_99"));
 
-        // Google Gemini + Interactions: generation_config, image.data, function_call.arguments object.
+        // Google Gemini + Interactions: generation_config (with nested responseSchema), image.data, function_call.arguments object.
         let google = json!({
-            "generation_config": { "thinking_level": "high" },
+            "generation_config": {
+                "thinking_level": "high",
+                "stopSequences": ["string"],
+                "responseSchema": {
+                    "type": "object",
+                    "description": "Use MY_SECRET_99",
+                    "properties": { "out": { "type": "string", "example": { "k": "MY_SECRET_99" } } }
+                }
+            },
             "tools": [{ "functionDeclarations": [{ "name": "memory_view", "parameters": { "type": "object", "properties": { "path": { "type": "string" } } } }] }],
             "contents": [{
                 "role": "user",
@@ -1274,6 +1311,11 @@ mod tests {
         let g_out: serde_json::Value =
             serde_json::from_slice(&redact_body(&serde_json::to_vec(&google).unwrap(), &mut r)).unwrap();
         assert_eq!(g_out["generation_config"]["thinking_level"], "high");
+        assert_eq!(g_out["generation_config"]["stopSequences"][0], "string");
+        assert_eq!(g_out["generation_config"]["responseSchema"]["type"], "object");
+        assert_eq!(g_out["generation_config"]["responseSchema"]["properties"]["out"]["type"], "string");
+        assert!(!g_out["generation_config"]["responseSchema"]["description"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert!(!g_out["generation_config"]["responseSchema"]["properties"]["out"]["example"]["k"].as_str().unwrap().contains("MY_SECRET_99"));
         assert_eq!(g_out["tools"][0]["functionDeclarations"][0]["parameters"]["properties"]["path"]["type"], "string");
         assert_eq!(g_out["contents"][0]["parts"][0]["thoughtSignature"], "sig_opaque");
         assert!(!g_out["contents"][0]["parts"][0]["text"].as_str().unwrap().contains("MY_SECRET_99"));

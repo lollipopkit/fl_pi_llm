@@ -289,23 +289,46 @@ fn quote_before(text: &str, start: usize) -> Option<char> {
 }
 
 /// Strips trailing unmatched closing code delimiters (`)`, `}`, `]`) from an
-/// unquoted match using balanced open/close counts.
+/// unquoted match in O(n) time using precomputed open/close counts.
 fn strip_unmatched_closing_delims(text: &str, start: usize, mut end: usize) -> usize {
+    let (mut open_p, mut close_p) = (0usize, 0usize);
+    let (mut open_b, mut close_b) = (0usize, 0usize);
+    let (mut open_s, mut close_s) = (0usize, 0usize);
+    for b in text[start..end].bytes() {
+        match b {
+            b'(' => open_p += 1,
+            b')' => close_p += 1,
+            b'{' => open_b += 1,
+            b'}' => close_b += 1,
+            b'[' => open_s += 1,
+            b']' => close_s += 1,
+            _ => {}
+        }
+    }
     loop {
         let slice = &text[start..end];
-        let Some(last) = slice.chars().next_back() else {
+        let Some(last) = slice.as_bytes().last() else {
             break;
         };
-        let open = match last {
-            ')' => '(',
-            '}' => '{',
-            ']' => '[',
-            _ => break,
+        let excess = match last {
+            b')' if close_p > open_p => {
+                close_p -= 1;
+                true
+            }
+            b'}' if close_b > open_b => {
+                close_b -= 1;
+                true
+            }
+            b']' if close_s > open_s => {
+                close_s -= 1;
+                true
+            }
+            _ => false,
         };
-        if slice.matches(last).count() <= slice.matches(open).count() {
+        if !excess {
             break;
         }
-        end -= last.len_utf8();
+        end -= 1;
     }
     end
 }
@@ -370,6 +393,9 @@ fn is_windows_env_ref(value: &str) -> bool {
 
 fn is_non_secret_match(text: &str, start: usize, end: usize, quote: Option<char>) -> bool {
     let value = &text[start..end];
+    if value.trim().is_empty() {
+        return true;
+    }
     let lower = value.to_ascii_lowercase();
     if NON_SECRET_LITERALS.contains(&lower.as_str()) {
         return true;
@@ -377,14 +403,15 @@ fn is_non_secret_match(text: &str, start: usize, end: usize, quote: Option<char>
     if is_template_placeholder(value) {
         return true;
     }
-    // Single-quoted strings are literal in shells and languages (`'$ecret'`),
-    // whereas unquoted or double-quoted `$VAR` / `${VAR}` are env references.
-    if quote != Some('\'') && is_env_var_ref(value) {
-        return true;
-    }
     if quote.is_none() {
-        // Comparison/arrow leftovers (`==`, `===`, `=>`) and Windows `%VAR%`.
-        if value.starts_with('=') || value.starts_with('>') || is_windows_env_ref(value) {
+        // Comparison/arrow leftovers (`==`, `===`, `=>`) and unquoted env refs
+        // (`$VAR`, `${VAR}`, `%VAR%`). Quoted `$VAR` (such as JSON
+        // `{"password":"$MY_SECRET"}`) is kept conservative and redacted.
+        if value.starts_with('=')
+            || value.starts_with('>')
+            || is_env_var_ref(value)
+            || is_windows_env_ref(value)
+        {
             return true;
         }
         // Nullable/array/union/intersection type annotations (`String?`,
@@ -504,11 +531,11 @@ const BUILTIN: &[BuiltinDef] = &[
     // value is replaced. The leading class anchors the key without a
     // lookbehind, so `DB_PASSWORD=` reads as the key it is. `pwd` is not a
     // key here: `PWD=/home/…` is in every environment dump.
-    // Quoted branches keep escaped quotes (`\"`, `\'`) atomic and allow the
-    // opposite quote character inside the value.
+    // Quoted branches allow spaces/tabs (passphrases), keep escaped quotes
+    // (`\"`, `\'`) atomic, and allow the opposite quote character inside the value.
     BuiltinDef {
         kind: "secret",
-        pattern: r#"(?i)(?:^|[^A-Za-z0-9])(?:password|passwd|secret|token|api[_\-]?key|access[_\-]?key|private[_\-]?key|client[_\-]?secret|auth[_\-]?token|bearer)\b["']?\s*[:=]\s*(?:"((?:\\[^\s]|[^"\\\s]){6,})"|'((?:\\[^\s]|[^'\\\s]){6,})'|([^\s'",;]{6,}))"#,
+        pattern: r#"(?i)(?:^|[^A-Za-z0-9])(?:password|passwd|secret|token|api[_\-]?key|access[_\-]?key|private[_\-]?key|client[_\-]?secret|auth[_\-]?token|bearer)\b["']?\s*[:=]\s*(?:"((?:\\[^\r\n]|[^"\\\r\n]){6,})"|'((?:\\[^\r\n]|[^'\\\r\n]){6,})'|([^\s'",;]{6,}))"#,
         group: CaptureGroup::FirstOf(&[1, 2, 3]),
         filter_non_secrets: true,
     },
@@ -1344,6 +1371,8 @@ function verify(token: string, password: string): boolean {
             (r#"password="it's_secret123""#, "it's_secret123"),
             (r#"password='my"secret"pass'"#, r#"my"secret"pass"#),
             (r#"password='$ecretPass123'"#, "$ecretPass123"),
+            (r#"{"password":"$MY_SECRET"}"#, "$MY_SECRET"),
+            (r#"password="correct horse battery staple""#, "correct horse battery staple"),
             (r#"password="$2b$12$abcdefghijklmno""#, "$2b$12$abcdefghijklmno"),
             (r#"password="===secret===""#, "===secret==="),
             (r#"password="%21mySecret""#, "%21mySecret"),
@@ -1372,12 +1401,19 @@ function verify(token: string, password: string): boolean {
         assert!(nested_out.ends_with("__)"), "outer paren should stay outside placeholder: {nested_out}");
         assert_eq!(r.restore_in(&nested_out), nested);
 
-        // Long trailing colon run must not recurse/overflow the stack.
+        // Long trailing colon or closer runs must stay O(n) and not overflow the stack.
         let mut r = redactor();
         let many_colons = format!("password=abcdef{}", ":".repeat(50_000));
         let many_out = r.redact(&many_colons);
         assert!(many_out.starts_with("password=__SBM_SECRET_1_"), "{many_out}");
         assert_eq!(r.restore_in(&many_out), many_colons);
+
+        let mut r = redactor();
+        let many_parens = format!("password=abcdef{}", ")".repeat(50_000));
+        let parens_out = r.redact(&many_parens);
+        assert!(parens_out.starts_with("password=__SBM_SECRET_1_"), "{parens_out}");
+        assert!(parens_out.ends_with(&")".repeat(50_000)));
+        assert_eq!(r.restore_in(&parens_out), many_parens);
 
         // JSON-escaped quotes inside a quoted string must stay valid JSON and
         // must not leak the suffix after `\"`.
