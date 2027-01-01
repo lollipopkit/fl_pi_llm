@@ -1024,3 +1024,97 @@ fn a_multiline_secret_survives_batch_json_storage_and_relaunch() {
     assert!(!text.contains("__SBM_"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn typescript_code_does_not_corrupt_tool_schemas_across_sessions() {
+    let (url, seen) = mock_server(Duration::from_millis(5));
+    let dir = temp_dir();
+    let mut h = Harness::with_store_redacting(
+        dir.clone(),
+        Legacy::default(),
+        Some(fl_pi_llm::redact::Settings::conservative()),
+    );
+    h.register(&url);
+    let tools = json!([{
+        "name": "memory_view",
+        "description": "View memory",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": { "type": "string", "description": "Path to read" }
+            }
+        }
+    }]);
+    open(&mut h, "s1", model(&url), json!({ "tools": tools }));
+    h.ok(
+        "session.prompt",
+        json!({
+            "sessionId": "s1",
+            "text": "ECHO interface Auth { password: string; token: string; secret: string; }"
+        }),
+    );
+
+    // A second session sharing the same Engine/Redactor must still send intact tool schemas.
+    open(&mut h, "s2", model(&url), json!({ "tools": tools }));
+    h.ok("session.prompt", json!({ "sessionId": "s2", "text": "ECHO hello" }));
+
+    let reqs = seen.lock().unwrap();
+    assert!(reqs.len() >= 2, "expected at least 2 requests, got {}", reqs.len());
+    for req in reqs.iter() {
+        let path_type = req["tools"][0]["function"]["parameters"]["properties"]["path"]["type"]
+            .as_str()
+            .expect("tool schema path.type missing");
+        assert_eq!(path_type, "string", "tool schema was corrupted: {req}");
+        assert!(!req.to_string().contains("__SBM_"), "false-positive redaction in request: {req}");
+    }
+    drop(reqs);
+
+    h.ok("session.close", json!({ "sessionId": "s1" }));
+    h.ok("session.close", json!({ "sessionId": "s2" }));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hiding_schema_keyword_in_url_password_still_keeps_tool_schemas_intact() {
+    let (url, seen) = mock_server(Duration::from_millis(5));
+    let dir = temp_dir();
+    let mut h = Harness::with_store_redacting(
+        dir.clone(),
+        Legacy::default(),
+        Some(fl_pi_llm::redact::Settings::conservative()),
+    );
+    h.register(&url);
+    let tools = json!([{
+        "name": "chat_search",
+        "description": "Search chats",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": { "type": "string", "description": "Search query" }
+            }
+        }
+    }]);
+    open(&mut h, "u1", model(&url), json!({ "tools": tools }));
+    // Actually inserts "string" into Redactor.hidden via url_password.
+    h.ok("session.prompt", json!({ "sessionId": "u1", "text": "ECHO http://user:string@localhost" }));
+
+    // A second session must still send `"type": "string"` untouched in its tool schema,
+    // even while the URL password itself was redacted.
+    open(&mut h, "u2", model(&url), json!({ "tools": tools }));
+    h.ok("session.prompt", json!({ "sessionId": "u2", "text": "ECHO hello" }));
+
+    let reqs = seen.lock().unwrap();
+    assert!(reqs.len() >= 2, "expected at least 2 requests, got {}", reqs.len());
+    assert!(reqs[0].to_string().contains("__SBM_URL_PASSWORD_1_"), "URL password was not redacted: {}", reqs[0]);
+    for req in reqs.iter() {
+        let query_type = req["tools"][0]["function"]["parameters"]["properties"]["query"]["type"]
+            .as_str()
+            .expect("tool schema query.type missing");
+        assert_eq!(query_type, "string", "tool schema was corrupted: {req}");
+    }
+    drop(reqs);
+
+    h.ok("session.close", json!({ "sessionId": "u1" }));
+    h.ok("session.close", json!({ "sessionId": "u2" }));
+    let _ = std::fs::remove_dir_all(&dir);
+}

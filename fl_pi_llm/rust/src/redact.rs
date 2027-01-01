@@ -83,7 +83,7 @@ pub struct BuiltinRule {
 
 /// Every built-in rule, in the order they apply.
 pub fn builtin_rules() -> Vec<BuiltinRule> {
-    BUILTIN.iter().map(|&(kind, pattern, _)| BuiltinRule { kind, pattern }).collect()
+    BUILTIN.iter().map(|b| BuiltinRule { kind: b.kind, pattern: b.pattern }).collect()
 }
 
 /// Why [settings] would be refused, naming every rule that does not compile.
@@ -96,13 +96,13 @@ pub fn check(settings: &Settings) -> Result<(), String> {
 fn compile(settings: &Settings) -> (Vec<(Compiled, String)>, Vec<String>) {
     let mut rules = Vec::new();
     let mut errors = Vec::new();
-    for &(kind, pattern, group) in BUILTIN {
-        if settings.off.iter().any(|o| o == kind) {
+    for b in BUILTIN {
+        if settings.off.iter().any(|o| o == b.kind) {
             continue;
         }
-        match Compiled::new(pattern, group) {
-            Ok(c) => rules.push((c, kind.to_string())),
-            Err(e) => errors.push(format!("built-in {kind}: {e}")),
+        match Compiled::new_with_group(b.pattern, b.group, b.filter_non_secrets) {
+            Ok(c) => rules.push((c, b.kind.to_string())),
+            Err(e) => errors.push(format!("built-in {}: {e}", b.kind)),
         }
     }
     for rule in settings.custom.iter().filter(|r| r.enabled.unwrap_or(true)) {
@@ -147,29 +147,70 @@ pub struct Redactor {
     hits: HashMap<String, usize>,
 }
 
+#[derive(Clone, Copy)]
+enum CaptureGroup {
+    Whole,
+    One(usize),
+    /// First participating capture group among the listed indices.
+    FirstOf(&'static [usize]),
+}
+
+struct BuiltinDef {
+    kind: &'static str,
+    pattern: &'static str,
+    group: CaptureGroup,
+    filter_non_secrets: bool,
+}
+
 struct Compiled {
     re: Regex,
-    group: Option<usize>,
+    group: CaptureGroup,
+    /// Built-in heuristic `key=value` secret matcher: filters out obvious
+    /// programming type annotations, code expressions, and placeholder words.
+    filter_non_secrets: bool,
 }
 
 impl Compiled {
     fn new(pattern: &str, group: Option<usize>) -> Result<Self, String> {
+        let capture = match group {
+            None => CaptureGroup::Whole,
+            Some(i) => CaptureGroup::One(i),
+        };
+        Self::new_with_group(pattern, capture, false)
+    }
+
+    fn new_with_group(
+        pattern: &str,
+        group: CaptureGroup,
+        filter_non_secrets: bool,
+    ) -> Result<Self, String> {
         let re = Regex::new(pattern).map_err(|e| e.to_string())?;
         // `captures_len` counts the whole match as group 0.
-        if let Some(g) = group
-            && g >= re.captures_len()
-        {
-            return Err(format!("no group {g} in the pattern"));
+        match group {
+            CaptureGroup::Whole => {}
+            CaptureGroup::One(g) => {
+                if g >= re.captures_len() {
+                    return Err(format!("no group {g} in the pattern"));
+                }
+            }
+            CaptureGroup::FirstOf(groups) => {
+                for &g in groups {
+                    if g >= re.captures_len() {
+                        return Err(format!("no group {g} in the pattern"));
+                    }
+                }
+            }
         }
-        Ok(Self { re, group })
+        Ok(Self { re, group, filter_non_secrets })
     }
 
     /// The span this rule wants replaced: the whole match, or one capture of
     /// it where the rule names a group.
     fn span(&self, c: &regex::Captures<'_>) -> Option<(usize, usize)> {
         let m = match self.group {
-            None => c.get(0)?,
-            Some(i) => c.get(i)?,
+            CaptureGroup::Whole => c.get(0)?,
+            CaptureGroup::One(i) => c.get(i)?,
+            CaptureGroup::FirstOf(groups) => groups.iter().find_map(|&i| c.get(i))?,
         };
         Some((m.start(), m.end()))
     }
@@ -178,11 +219,226 @@ impl Compiled {
         self.re
             .captures_iter(text)
             .filter_map(|c| {
-                let (start, end) = self.span(&c)?;
-                (start < end).then(|| Hit { start, end, kind: kind.to_string() })
+                let (start, mut end) = self.span(&c)?;
+                if start >= end {
+                    return None;
+                }
+                if self.filter_non_secrets {
+                    let quote = quote_before(text, start);
+                    if quote.is_none() {
+                        end = trim_unmatched_closing_delims(text, start, end);
+                        if start >= end || text[start..end].chars().count() < 6 {
+                            return None;
+                        }
+                    }
+                    if is_non_secret_match(text, start, end, quote) {
+                        return None;
+                    }
+                }
+                Some(Hit { start, end, kind: kind.to_string() })
             })
             .collect()
     }
+}
+
+/// Shortest hidden value (in Unicode scalar values) eligible for global
+/// re-matching outside its rule. Prevents tiny matches (e.g. `http://u:a@host`)
+/// from rewriting ordinary text.
+const MIN_REMATCH_LEN: usize = 4;
+
+/// Hidden values shorter than this (in Unicode scalar values) require
+/// identifier boundaries when re-matched globally so short words do not mangle
+/// longer identifiers.
+const BOUNDARY_REMATCH_LEN: usize = 8;
+
+/// Common programming type names, language keywords, and placeholder literals
+/// that frequently follow `password:`, `token:`, `secret:` in source code or
+/// schemas and are not real credentials.
+const NON_SECRET_LITERALS: &[&str] = &[
+    "string", "number", "boolean", "object", "bigint", "symbol", "undefined", "unknown",
+    "nullable", "integer", "double", "decimal", "dynamic", "option", "result", "future",
+    "stream", "promise", "record", "buffer", "uint8array", "regexp", "function", "struct",
+    "vector", "secret", "password", "passwd", "apikey", "api_key", "access_key",
+    "private_key", "client_secret", "auth_token", "bearer", "refresh", "session", "cookie",
+    "header", "default", "required", "optional", "example", "sample", "placeholder",
+    "changeme", "redacted", "hidden", "masked", "removed", "invalid", "missing", "disabled",
+    "enabled", "public", "private", "static", "export", "import", "return", "typeof",
+    "readonly",
+];
+
+/// Generic wrapper type names commonly used in typed languages
+/// (`Option<String>`, `Promise<string>`, `Record<string, ...>`).
+const GENERIC_TYPE_NAMES: &[&str] = &[
+    "option", "result", "promise", "array", "record", "map", "set", "list", "vec", "future",
+    "stream", "nullable", "partial", "readonly", "required", "omit", "pick", "box", "arc",
+    "rc", "secret",
+];
+
+/// Unquoted code property/env lookup prefixes that reference a variable rather
+/// than carrying a hardcoded credential literal.
+const CODE_EXPR_PREFIXES: &[&str] = &[
+    "process.env.", "import.meta.env.", "os.environ", "os.getenv", "env.", "this.", "self.",
+    "req.", "res.", "ctx.", "props.", "state.", "params.", "args.",
+];
+
+fn quote_before(text: &str, start: usize) -> Option<char> {
+    match text[..start].chars().next_back() {
+        Some(q @ ('"' | '\'')) => Some(q),
+        _ => None,
+    }
+}
+
+/// Strips trailing unmatched closing code delimiters (`)`, `}`, `]`) from an
+/// unquoted match using balanced open/close counts.
+fn strip_unmatched_closing_delims(text: &str, start: usize, mut end: usize) -> usize {
+    loop {
+        let slice = &text[start..end];
+        let Some(last) = slice.chars().next_back() else {
+            break;
+        };
+        let open = match last {
+            ')' => '(',
+            '}' => '{',
+            ']' => '[',
+            _ => break,
+        };
+        if slice.matches(last).count() <= slice.matches(open).count() {
+            break;
+        }
+        end -= last.len_utf8();
+    }
+    end
+}
+
+/// Strips trailing unmatched closing code delimiters (`)`, `}`, `]`, and a
+/// single trailing `:` immediately after an unmatched closing delimiter such
+/// as `function f(password: string): boolean`) without recursion.
+fn trim_unmatched_closing_delims(text: &str, start: usize, end: usize) -> usize {
+    if text[start..end].ends_with(':') {
+        let without_colon = end - 1;
+        let trimmed = strip_unmatched_closing_delims(text, start, without_colon);
+        if trimmed < without_colon {
+            return trimmed;
+        }
+    }
+    strip_unmatched_closing_delims(text, start, end)
+}
+
+fn is_ascii_ident(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn is_type_atom(s: &str) -> bool {
+    let trimmed = s.strip_suffix('?').or_else(|| s.strip_suffix('!')).unwrap_or(s);
+    let trimmed = trimmed.strip_suffix("[]").unwrap_or(trimmed);
+    let lower = trimmed.to_ascii_lowercase();
+    matches!(lower.as_str(), "null" | "void" | "any" | "never" | "int" | "str" | "bool")
+        || NON_SECRET_LITERALS.contains(&lower.as_str())
+}
+
+fn is_template_placeholder(value: &str) -> bool {
+    let inner = if let Some(s) = value.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
+        s
+    } else if let Some(s) = value.strip_prefix("{{").and_then(|s| s.strip_suffix("}}")) {
+        s
+    } else {
+        return false;
+    };
+    !inner.is_empty()
+        && inner.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ' '))
+}
+
+fn is_env_var_ref(value: &str) -> bool {
+    if let Some(rest) = value.strip_prefix('$') {
+        let inner = rest.strip_prefix('{').and_then(|s| s.strip_suffix('}')).unwrap_or(rest);
+        return is_ascii_ident(inner);
+    }
+    false
+}
+
+fn is_windows_env_ref(value: &str) -> bool {
+    value
+        .strip_prefix('%')
+        .and_then(|s| s.strip_suffix('%'))
+        .is_some_and(is_ascii_ident)
+}
+
+fn is_non_secret_match(text: &str, start: usize, end: usize, quote: Option<char>) -> bool {
+    let value = &text[start..end];
+    let lower = value.to_ascii_lowercase();
+    if NON_SECRET_LITERALS.contains(&lower.as_str()) {
+        return true;
+    }
+    if is_template_placeholder(value) {
+        return true;
+    }
+    // Single-quoted strings are literal in shells and languages (`'$ecret'`),
+    // whereas unquoted or double-quoted `$VAR` / `${VAR}` are env references.
+    if quote != Some('\'') && is_env_var_ref(value) {
+        return true;
+    }
+    if quote.is_none() {
+        // Comparison/arrow leftovers (`==`, `===`, `=>`) and Windows `%VAR%`.
+        if value.starts_with('=') || value.starts_with('>') || is_windows_env_ref(value) {
+            return true;
+        }
+        // Nullable/array/union/intersection type annotations (`String?`,
+        // `string[]`, `string|null`, `string|undefined`).
+        if is_type_atom(value) {
+            return true;
+        }
+        if (value.contains('|') || value.contains('&'))
+            && value.split(['|', '&']).all(is_type_atom)
+        {
+            return true;
+        }
+        // Generic type annotations (`Option<String>`, `Record<string`).
+        if let Some((outer, inner)) = value.split_once('<') {
+            let outer_lower = outer.to_ascii_lowercase();
+            let inner_trimmed = inner.trim_end_matches(['>', '?', '!']);
+            if GENERIC_TYPE_NAMES.contains(&outer_lower.as_str())
+                && !inner_trimmed.is_empty()
+                && inner_trimmed.split([',', '|', '&']).all(|p| is_type_atom(p.trim()) || is_ascii_ident(p.trim()))
+            {
+                return true;
+            }
+        }
+        // Scoped identifier paths (`Auth::TOKEN`, `std::string`).
+        if value.contains("::") && value.split("::").all(is_ascii_ident) {
+            return true;
+        }
+        if value.contains("->") && value.split("->").all(is_ascii_ident) {
+            return true;
+        }
+        if CODE_EXPR_PREFIXES.iter().any(|p| value.starts_with(p)) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn has_word_boundaries(text: &str, start: usize, end: usize) -> bool {
+    let value = &text[start..end];
+    if value.chars().next().is_some_and(is_ident_char)
+        && text[..start].chars().next_back().is_some_and(is_ident_char)
+    {
+        return false;
+    }
+    if value.chars().next_back().is_some_and(is_ident_char)
+        && text[end..].chars().next().is_some_and(is_ident_char)
+    {
+        return false;
+    }
+    true
 }
 
 /// The shortest placeholder this module makes — `__SBM_` and its `__`. A tail
@@ -215,43 +471,47 @@ fn looks_like_prefix(tail: &str) -> bool {
     PLACEHOLDER_START.starts_with(tail) || tail.starts_with(PLACEHOLDER_START)
 }
 
-/// The built-in rules, `(kind, pattern, group)`: what is its own evidence.
+/// The built-in rules: what is its own evidence.
 ///
 /// Deliberately short. Each entry is a shape that cannot be an ordinary word
 /// in an ordinary sentence. Adding a loose one here is how the feature starts
 /// rewriting conversations it should leave alone.
-const BUILTIN: &[(&str, &str, Option<usize>)] = &[
+const BUILTIN: &[BuiltinDef] = &[
     // A private key, whole: the base64 body would match nothing else.
-    (
-        "private_key",
-        r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
-        None,
-    ),
+    BuiltinDef {
+        kind: "private_key",
+        pattern: r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
+        group: CaptureGroup::Whole,
+        filter_non_secrets: false,
+    },
     // Vendor tokens: the prefix is the evidence, the length floor keeps a word
     // that merely starts with `sk-` out. `sk-ant-…` is covered by the `-`.
-    ("api_key", r"\bsk-[A-Za-z0-9_\-]{16,}", None),
-    ("github_token", r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}", None),
-    ("github_token", r"\bgithub_pat_[A-Za-z0-9_]{20,}", None),
-    ("slack_token", r"\bxox[baprs]-[A-Za-z0-9\-]{10,}", None),
-    ("aws_key", r"\bAKIA[0-9A-Z]{16}\b", None),
-    ("gitlab_token", r"\bglpat-[A-Za-z0-9_\-]{20,}", None),
-    ("google_key", r"\bAIza[0-9A-Za-z_\-]{35}", None),
+    BuiltinDef { kind: "api_key", pattern: r"\bsk-[A-Za-z0-9_\-]{16,}", group: CaptureGroup::Whole, filter_non_secrets: false },
+    BuiltinDef { kind: "github_token", pattern: r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}", group: CaptureGroup::Whole, filter_non_secrets: false },
+    BuiltinDef { kind: "github_token", pattern: r"\bgithub_pat_[A-Za-z0-9_]{20,}", group: CaptureGroup::Whole, filter_non_secrets: false },
+    BuiltinDef { kind: "slack_token", pattern: r"\bxox[baprs]-[A-Za-z0-9\-]{10,}", group: CaptureGroup::Whole, filter_non_secrets: false },
+    BuiltinDef { kind: "aws_key", pattern: r"\bAKIA[0-9A-Z]{16}\b", group: CaptureGroup::Whole, filter_non_secrets: false },
+    BuiltinDef { kind: "gitlab_token", pattern: r"\bglpat-[A-Za-z0-9_\-]{20,}", group: CaptureGroup::Whole, filter_non_secrets: false },
+    BuiltinDef { kind: "google_key", pattern: r"\bAIza[0-9A-Za-z_\-]{35}", group: CaptureGroup::Whole, filter_non_secrets: false },
     // Three base64url parts, the header always `{"`.
-    ("jwt", r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}", None),
+    BuiltinDef { kind: "jwt", pattern: r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}", group: CaptureGroup::Whole, filter_non_secrets: false },
     // Only the password: scheme, user and host are what the conversation is
     // about.
-    ("url_password", r"://[^/\s:@]+:([^/\s@]+)@", Some(1)),
+    BuiltinDef { kind: "url_password", pattern: r"://[^/\s:@]+:([^/\s@]+)@", group: CaptureGroup::One(1), filter_non_secrets: false },
     // `Authorization: Bearer …`, the token only.
-    ("bearer_token", r"(?i)\bbearer\s+([A-Za-z0-9._~+/\-]{16,}=*)", Some(1)),
+    BuiltinDef { kind: "bearer_token", pattern: r"(?i)\bbearer\s+([A-Za-z0-9._~+/\-]{16,}=*)", group: CaptureGroup::One(1), filter_non_secrets: false },
     // `key=value` / `key: value` where the key names a credential; only the
     // value is replaced. The leading class anchors the key without a
     // lookbehind, so `DB_PASSWORD=` reads as the key it is. `pwd` is not a
     // key here: `PWD=/home/…` is in every environment dump.
-    (
-        "secret",
-        r#"(?i)(?:^|[^A-Za-z0-9])(?:password|passwd|secret|token|api[_\-]?key|access[_\-]?key|private[_\-]?key|client[_\-]?secret|auth[_\-]?token|bearer)\b["']?\s*[:=]\s*["']?([^\s'",;]{6,})"#,
-        Some(1),
-    ),
+    // Quoted branches keep escaped quotes (`\"`, `\'`) atomic and allow the
+    // opposite quote character inside the value.
+    BuiltinDef {
+        kind: "secret",
+        pattern: r#"(?i)(?:^|[^A-Za-z0-9])(?:password|passwd|secret|token|api[_\-]?key|access[_\-]?key|private[_\-]?key|client[_\-]?secret|auth[_\-]?token|bearer)\b["']?\s*[:=]\s*(?:"((?:\\[^\s]|[^"\\\s]){6,})"|'((?:\\[^\s]|[^'\\\s]){6,})'|([^\s'",;]{6,}))"#,
+        group: CaptureGroup::FirstOf(&[1, 2, 3]),
+        filter_non_secrets: true,
+    },
 ];
 
 impl Redactor {
@@ -335,8 +595,17 @@ impl Redactor {
         // A value hidden once is hidden wherever it comes up again: an answer
         // put back quotes it without the `password=` that matched it first.
         for value in self.hidden.keys() {
+            let char_len = value.chars().count();
+            if char_len < MIN_REMATCH_LEN {
+                continue;
+            }
+            let require_boundary = char_len < BOUNDARY_REMATCH_LEN;
             for (start, v) in text.match_indices(value.as_str()) {
-                hits.push(Hit { start, end: start + v.len(), kind: String::new() });
+                let end = start + v.len();
+                if require_boundary && !has_word_boundaries(text, start, end) {
+                    continue;
+                }
+                hits.push(Hit { start, end, kind: String::new() });
             }
         }
         if hits.is_empty() {
@@ -1033,6 +1302,137 @@ mod tests {
         assert_eq!(
             r.restore_in(&text),
             "AKIAJJJJJJJJJJJJJJJJ and AKIAAAAAAAAAAAAAAAAA"
+        );
+    }
+
+    #[test]
+    fn code_type_annotations_and_expressions_are_not_secrets() {
+        let mut r = redactor();
+        let code = r#"
+interface AuthConfig {
+  password: string;
+  token: string;
+  secret: string | undefined;
+  compact: string;
+  password: string|null;
+  secret: string|undefined;
+  password: String?;
+  token: String!;
+  apiKey: boolean;
+  refresh: number;
+}
+function verify(token: string, password: string): boolean {
+  const secret = process.env.JWT_SECRET;
+  const envRef = $JWT_SECRET;
+  const typed: Option<String> = Auth::TOKEN;
+  const arr: string[] = [];
+  if (password === expectedPassword) return true;
+  const doc = { password: "string", token: "<your-token>", secret: "{{SECRET}}" };
+  return token == this.token;
+}
+"#;
+        assert_eq!(r.redact(code), code);
+        assert!(r.take_report().is_none());
+
+        // Real credentials — quoted with cross-quotes, escapes, `$`/`%`/`=`,
+        // bcrypt/crypt hashes, and unquoted values with parens/angle brackets —
+        // must all be redacted in full and restore cleanly.
+        let cases = [
+            ("DB_PASSWORD=hunter2pass", "hunter2pass"),
+            (r#"password="p@ss(123);!""#, "p@ss(123);!"),
+            (r#"token: 'real_secret_val99'"#, "real_secret_val99"),
+            (r#"password="it's_secret123""#, "it's_secret123"),
+            (r#"password='my"secret"pass'"#, r#"my"secret"pass"#),
+            (r#"password='$ecretPass123'"#, "$ecretPass123"),
+            (r#"password="$2b$12$abcdefghijklmno""#, "$2b$12$abcdefghijklmno"),
+            (r#"password="===secret===""#, "===secret==="),
+            (r#"password="%21mySecret""#, "%21mySecret"),
+            ("DB_PASSWORD=$6$salt$hashvalue", "$6$salt$hashvalue"),
+            ("DB_PASSWORD=$uperSecret99!", "$uperSecret99!"),
+            ("DB_PASSWORD=ab(cd)ef", "ab(cd)ef"),
+            ("DB_PASSWORD=myP@ss(123)", "myP@ss(123)"),
+            ("DB_PASSWORD=abcdef(x)", "abcdef(x)"),
+            ("DB_PASSWORD=hunter2pass<1>", "hunter2pass<1>"),
+            ("(DB_PASSWORD=hunter2pass)", "hunter2pass"),
+            ("DB_PASSWORD=secret!!!", "secret!!!"),
+            ("password=string!!", "string!!"),
+        ];
+        for (input, secret) in cases {
+            let mut r = redactor();
+            let out = r.redact(input);
+            assert!(!out.contains(secret), "failed to redact {secret:?} in {input:?} -> {out:?}");
+            assert_eq!(r.restore_in(&out), input, "failed to restore {input:?}");
+        }
+
+        // Balanced paren trimming preserves outer `)` when the secret itself contains `(...)`.
+        let mut r = redactor();
+        let nested = "(DB_PASSWORD=myP@ss(123))";
+        let nested_out = r.redact(nested);
+        assert!(nested_out.starts_with("(DB_PASSWORD=__SBM_SECRET_1_"), "{nested_out}");
+        assert!(nested_out.ends_with("__)"), "outer paren should stay outside placeholder: {nested_out}");
+        assert_eq!(r.restore_in(&nested_out), nested);
+
+        // Long trailing colon run must not recurse/overflow the stack.
+        let mut r = redactor();
+        let many_colons = format!("password=abcdef{}", ":".repeat(50_000));
+        let many_out = r.redact(&many_colons);
+        assert!(many_out.starts_with("password=__SBM_SECRET_1_"), "{many_out}");
+        assert_eq!(r.restore_in(&many_out), many_colons);
+
+        // JSON-escaped quotes inside a quoted string must stay valid JSON and
+        // must not leak the suffix after `\"`.
+        let mut r = redactor();
+        let json_payload = r#"{"password":"abcdef\"ghijkl"}"#;
+        let out = r.redact(json_payload);
+        assert!(!out.contains("abcdef"), "{out}");
+        assert!(!out.contains("ghijkl"), "{out}");
+        let parsed: serde_json::Value = serde_json::from_str(&out).expect("redacted JSON must parse");
+        assert!(parsed["password"].as_str().unwrap().starts_with("__SBM_SECRET_1_"));
+        assert_eq!(r.restore_in(&out), json_payload);
+    }
+
+    #[test]
+    fn custom_rule_named_secret_is_not_filtered_by_builtin_heuristics() {
+        let mut r = Redactor::new(&Settings {
+            enabled: true,
+            allow: Vec::new(),
+            handles: Vec::new(),
+            off: vec!["secret".into()],
+            custom: vec![Rule {
+                pattern: r"password:\s*(string)".into(),
+                group: Some(1),
+                name: Some("secret".into()),
+                enabled: None,
+            }],
+        })
+        .unwrap();
+        let out = r.redact("password: string");
+        assert!(out.starts_with("password: __SBM_SECRET_1_"), "{out}");
+    }
+
+    #[test]
+    fn short_hidden_values_do_not_corrupt_unrelated_words() {
+        let mut r = redactor();
+        // 1-char URL password is hidden inside the URL but must not rewrite every 'a'.
+        let url_out = r.redact("http://user:a@localhost");
+        assert!(url_out.starts_with("http://user:__SBM_URL_PASSWORD_1_"), "{url_out}");
+        assert_eq!(r.redact("a cat sat"), "a cat sat");
+
+        // Multi-byte UTF-8 length uses characters, not bytes: 2 CJK chars (6 bytes)
+        // must not bypass the 4-char global re-match floor.
+        let cjk_out = r.redact("http://user:密码@localhost");
+        assert!(!cjk_out.contains("密码"), "{cjk_out}");
+        assert_eq!(r.redact("输入密码即可"), "输入密码即可");
+
+        // 7-char URL password re-matches as a standalone token but not inside
+        // longer identifiers (including `_`-joined ones).
+        let pg_out = r.redact("postgres://app:hunter2@db/main");
+        assert!(!pg_out.contains("hunter2"), "{pg_out}");
+        let standalone = r.redact("use hunter2 here");
+        assert!(!standalone.contains("hunter2"), "{standalone}");
+        assert_eq!(
+            r.redact("release hunter2027, myhunter2var, my_hunter2_var, hunter2_mode"),
+            "release hunter2027, myhunter2var, my_hunter2_var, hunter2_mode"
         );
     }
 }
