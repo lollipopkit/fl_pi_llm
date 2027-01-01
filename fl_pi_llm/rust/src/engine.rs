@@ -762,12 +762,130 @@ fn describe(_ctx: &Ctx<'_>, v: Value<'_>) -> String {
 
 /// A request body with every secret replaced.
 ///
+/// Top-level LLM request fields carrying tool/response schemas whose
+/// structural keywords (`type`, `properties`, `enum`, `name`, etc.) must stay
+/// intact, while free-text `description`/`example`/`examples` strings are
+/// still redacted.
+const SCHEMA_TOP_LEVEL_KEYS: &[&str] = &[
+    "tools",
+    "functions",
+    "toolConfig",
+    "response_format",
+    "responseSchema",
+    "responseJsonSchema",
+];
+
+/// Top-level LLM request fields carrying pure API protocol configuration
+/// rather than conversation content. Redacting inside them can corrupt model
+/// IDs, provider options, or decoding/effort enums and cause 400 errors.
+const SKIP_TOP_LEVEL_KEYS: &[&str] = &[
+    "tool_choice",
+    "toolChoice",
+    "model",
+    "model_id",
+    "modelId",
+    "thinking",
+    "reasoning",
+    "reasoning_effort",
+    "output_config",
+    "betas",
+    "fallbacks",
+    "thread",
+    "safetySettings",
+    "safety_settings",
+    "include",
+    "prompt_cache_key",
+    "prompt_cache_retention",
+    "prompt_cache_options",
+    "stream_options",
+    "chat_template_kwargs",
+    "chat_template_args",
+    "provider",
+    "providerOptions",
+    "prompt_mode",
+    "additionalModelRequestFields",
+    "inferenceConfig",
+    "requestMetadata",
+    "options",
+    "metadata",
+    "service_tier",
+    "truncation",
+    "modalities",
+    "audio",
+    "stop",
+    "stop_sequences",
+    "stopSequences",
+    "cache_control",
+    "cachePoint",
+];
+
+/// Keys inside `generationConfig` / `generation_config` that embed a JSON
+/// Schema whose free-text descriptions/examples should still be redacted,
+/// while all other generation parameters (`thinking_level`, `stopSequences`,
+/// `responseMimeType`, etc.) remain untouched.
+const GENERATION_SCHEMA_KEYS: &[&str] = &[
+    "responseSchema",
+    "responseJsonSchema",
+    "response_schema",
+    "response_json_schema",
+];
+
+/// Structural keys inside message, content-block, and tool-call envelopes
+/// across OpenAI, Anthropic, Google Gemini / Interactions, Mistral, AWS
+/// Bedrock, and `pi-messages` wire formats. Mutating these breaks provider
+/// validation (role/type enums, tool call IDs, function names, cryptographic
+/// thinking signatures, MIME types, base64/binary blobs).
+const SKIP_ENVELOPE_KEYS: &[&str] = &[
+    "role",
+    "type",
+    "id",
+    "call_id",
+    "tool_call_id",
+    "tool_use_id",
+    "toolUseId",
+    "name",
+    "signature",
+    "thoughtSignature",
+    "thought_signature",
+    "thinkingSignature",
+    "textSignature",
+    "encrypted_content",
+    "reasoning_opaque",
+    "redactedContent",
+    "media_type",
+    "mime_type",
+    "mimeType",
+    "format",
+    "detail",
+    "status",
+    "phase",
+    "namespace",
+    "execution",
+    "output_config",
+    "toolsRemoved",
+    "cache_control",
+    "cachePoint",
+    "inlineData",
+    "inline_data",
+    "bytes",
+];
+
+/// Nested keys inside message envelopes that hold arbitrary tool-argument or
+/// tool-result payloads (Anthropic/Bedrock `input`, Gemini `args`/`response`,
+/// Google Interactions / `pi-messages` / OpenAI `arguments`, Bedrock `json`).
+/// Every string inside them is data rather than API framing and must be
+/// redacted regardless of key name.
+const PAYLOAD_OBJECT_KEYS: &[&str] = &["input", "args", "arguments", "response", "json"];
+
 /// A JSON body is walked string by string rather than matched as one text: a
 /// rule run over the document can begin inside one string and end in the
 /// next — a URL rule's password class stops at an `@`, and the next `@` in
 /// the document may be in another message — and replacing across that boundary
-/// would leave a document the endpoint cannot read. A body that is not JSON is
-/// still text a secret can be in, and is matched as it is.
+/// would leave a document the endpoint cannot read. Protocol structure (tool
+/// schemas, role/type enums, call IDs, cryptographic signatures) is left
+/// untouched while conversation content, tool payloads, and schema free-text
+/// descriptions are redacted. A body that is not JSON is still text a secret
+/// can be in, and is matched as it is.
 fn redact_body(body: &[u8], redactor: &mut Redactor) -> Vec<u8> {
     let Ok(text) = std::str::from_utf8(body) else {
         // Not text: nothing here can recognise a secret in it either.
@@ -779,25 +897,152 @@ fn redact_body(body: &[u8], redactor: &mut Redactor) -> Vec<u8> {
     // Unchanged is sent as it arrived: a body written a particular way — key
     // order, spacing, escapes — is the caller's, and nothing here should
     // rewrite it for nothing.
-    if !redact_value(&mut doc, redactor) {
+    if !redact_top_level(&mut doc, redactor) {
         return body.to_vec();
     }
     serde_json::to_vec(&doc).unwrap_or_else(|_| body.to_vec())
 }
 
-/// Redacts every string in [value], and says whether any of them changed.
-fn redact_value(value: &mut serde_json::Value, redactor: &mut Redactor) -> bool {
+fn redact_top_level(value: &mut serde_json::Value, redactor: &mut Redactor) -> bool {
     match value {
-        serde_json::Value::String(s) => {
-            let redacted = redactor.redact(s);
-            let changed = redacted != *s;
-            *s = redacted;
+        serde_json::Value::Object(o) => {
+            let mut changed = false;
+            for (k, v) in o.iter_mut() {
+                let key = k.as_str();
+                if SKIP_TOP_LEVEL_KEYS.contains(&key) {
+                    continue;
+                }
+                if matches!(key, "generationConfig" | "generation_config") {
+                    if let serde_json::Value::Object(cfg) = v {
+                        for (ck, cv) in cfg.iter_mut() {
+                            if GENERATION_SCHEMA_KEYS.contains(&ck.as_str()) {
+                                changed |= redact_schema_text(cv, redactor, false);
+                            }
+                        }
+                    }
+                } else if SCHEMA_TOP_LEVEL_KEYS.contains(&key) {
+                    changed |= redact_schema_text(v, redactor, false);
+                } else {
+                    changed |= redact_envelope(v, redactor);
+                }
+            }
             changed
         }
-        serde_json::Value::Array(a) => a.iter_mut().fold(false, |any, v| redact_value(v, redactor) | any),
-        serde_json::Value::Object(o) => o.values_mut().fold(false, |any, v| redact_value(v, redactor) | any),
+        _ => redact_envelope(value, redactor),
+    }
+}
+
+/// Redacts only free-text `description` strings and `example` / `examples`
+/// payloads inside tool or JSON Schema structures, leaving schema keywords,
+/// property names, and type/enum values untouched — including when a schema
+/// defines properties literally named `"description"`, `"example"`, or
+/// `"examples"`.
+fn redact_schema_text(
+    value: &mut serde_json::Value,
+    redactor: &mut Redactor,
+    in_properties_map: bool,
+) -> bool {
+    match value {
+        serde_json::Value::Object(o) => o.iter_mut().fold(false, |any, (k, v)| {
+            let changed = if in_properties_map {
+                redact_schema_text(v, redactor, false)
+            } else {
+                match k.as_str() {
+                    "properties" | "patternProperties" | "$defs" | "definitions" => {
+                        redact_schema_text(v, redactor, true)
+                    }
+                    "description" => match v {
+                        serde_json::Value::String(s) => redact_string(s, redactor),
+                        _ => redact_schema_text(v, redactor, false),
+                    },
+                    "example" | "examples" => redact_payload(v, redactor),
+                    _ => redact_schema_text(v, redactor, false),
+                }
+            };
+            any | changed
+        }),
+        serde_json::Value::Array(a) => {
+            a.iter_mut().fold(false, |any, v| redact_schema_text(v, redactor, false) | any)
+        }
         _ => false,
     }
+}
+
+fn is_binary_data_uri(url: &str) -> bool {
+    const PREFIXES: &[&str] = &["data:image/", "data:audio/", "data:video/", "data:application/pdf"];
+    if !PREFIXES.iter().any(|p| url.starts_with(p)) {
+        return false;
+    }
+    let Some((_, payload)) = url.split_once(";base64,") else {
+        return false;
+    };
+    !payload.chars().any(char::is_whitespace)
+}
+
+/// Redacts strings inside message/content/tool-call envelopes while leaving
+/// API structural fields intact.
+fn redact_envelope(value: &mut serde_json::Value, redactor: &mut Redactor) -> bool {
+    match value {
+        serde_json::Value::String(s) => redact_string(s, redactor),
+        serde_json::Value::Array(a) => a.iter_mut().fold(false, |any, v| redact_envelope(v, redactor) | any),
+        serde_json::Value::Object(o) => {
+            let block_type = o.get("type").and_then(serde_json::Value::as_str);
+            // Embedded mid-stream tool/config updates (OpenAI Responses
+            // `configuration_update`, Anthropic `tool_addition` / `tool_removal`).
+            if matches!(block_type, Some("tool_removal" | "configuration_update")) {
+                return false;
+            }
+            if block_type == Some("tool_addition") {
+                return redact_schema_text(value, redactor, false);
+            }
+            let is_opaque_data = matches!(
+                block_type,
+                Some("base64" | "redacted_thinking" | "reasoning.encrypted")
+            ) || (matches!(block_type, Some("image" | "audio" | "video"))
+                && (o.contains_key("mime_type") || o.contains_key("mimeType")))
+                || (o.contains_key("format") && o.contains_key("data") && o.len() <= 3);
+            let mut changed = false;
+            for (k, v) in o.iter_mut() {
+                let key = k.as_str();
+                if SKIP_ENVELOPE_KEYS.contains(&key) {
+                    continue;
+                }
+                if key == "data" && is_opaque_data {
+                    continue;
+                }
+                if matches!(key, "url" | "image_url") && v.as_str().is_some_and(is_binary_data_uri) {
+                    continue;
+                }
+                if matches!(key, "tools" | "toolsAdded") {
+                    changed |= redact_schema_text(v, redactor, false);
+                } else if PAYLOAD_OBJECT_KEYS.contains(&key) {
+                    changed |= redact_payload(v, redactor);
+                } else {
+                    changed |= redact_envelope(v, redactor);
+                }
+            }
+            changed
+        }
+        _ => false,
+    }
+}
+
+/// Redacts every string inside an arbitrary data payload (e.g. tool call
+/// arguments or tool result JSON objects).
+fn redact_payload(value: &mut serde_json::Value, redactor: &mut Redactor) -> bool {
+    match value {
+        serde_json::Value::String(s) => redact_string(s, redactor),
+        serde_json::Value::Array(a) => a.iter_mut().fold(false, |any, v| redact_payload(v, redactor) | any),
+        serde_json::Value::Object(o) => o.values_mut().fold(false, |any, v| redact_payload(v, redactor) | any),
+        _ => false,
+    }
+}
+
+fn redact_string(s: &mut String, redactor: &mut Redactor) -> bool {
+    let redacted = redactor.redact(s);
+    let changed = redacted != *s;
+    *s = redacted;
+    changed
 }
 
 /// A redactor for [settings], leaving out a custom rule that does not compile
@@ -845,4 +1090,297 @@ fn restore_event(payload: &str, state: &mut State) -> String {
     let restored = String::from_utf8_lossy(&restorer.push(delta.as_bytes(), redactor)).into_owned();
     event["event"]["event"]["delta"] = serde_json::Value::String(restored);
     event.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::redact::{Rule, Settings};
+
+    fn strict_custom_redactor() -> Redactor {
+        // Deliberately matches protocol keywords (`string`, `object`, `user`,
+        // `function`, `medium`, `high`, `sig_opaque`, `call_123`) as well as a real secret.
+        Redactor::new(&Settings {
+            enabled: true,
+            allow: Vec::new(),
+            handles: Vec::new(),
+            off: Vec::new(),
+            custom: vec![Rule {
+                pattern: r"\b(?:string|object|user|function|medium|high|sig_opaque|call_123|MY_SECRET_99)\b".into(),
+                group: None,
+                name: Some("test".into()),
+                enabled: None,
+            }],
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn redact_body_preserves_openai_tool_schemas_and_envelope() {
+        let mut r = strict_custom_redactor();
+        let body = json!({
+            "model": "user-string-model",
+            "tool_choice": "auto",
+            "include": ["reasoning.encrypted_content"],
+            "prompt_cache_key": "user-cache",
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "run_shell_command",
+                    "description": "Connect with MY_SECRET_99",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {
+                                "type": "string",
+                                "description": "Path using MY_SECRET_99",
+                                "example": { "token": "MY_SECRET_99" },
+                                "examples": ["MY_SECRET_99", { "nested": "MY_SECRET_99" }]
+                            },
+                            // Properties literally named "description" / "example" must keep their schemas intact.
+                            "description": {
+                                "type": "string",
+                                "description": "Explain MY_SECRET_99"
+                            },
+                            "example": {
+                                "type": "string",
+                                "description": "Sample MY_SECRET_99"
+                            }
+                        }
+                    }
+                }
+            }],
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        { "type": "text", "text": "secret MY_SECRET_99" },
+                        { "type": "image_url", "image_url": { "url": "data:image/png;base64,MY_SECRET_99", "detail": "user" } },
+                        { "type": "image_url", "image_url": { "url": "data:text/plain;base64, password=MY_SECRET_99" } },
+                        { "type": "input_audio", "input_audio": { "data": "MY_SECRET_99", "format": "wav" } }
+                    ]
+                },
+                {
+                    "role": "assistant",
+                    "reasoning_details": [{ "type": "reasoning.encrypted", "data": "MY_SECRET_99" }],
+                    "tool_calls": [{
+                        "id": "call_123",
+                        "type": "function",
+                        "function": {
+                            "name": "run_shell_command",
+                            "arguments": "{\"path\":\"MY_SECRET_99\"}"
+                        }
+                    }]
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "call_123",
+                    "name": "run_shell_command",
+                    "content": "found MY_SECRET_99"
+                }
+            ]
+        });
+
+        let out: serde_json::Value =
+            serde_json::from_slice(&redact_body(&serde_json::to_vec(&body).unwrap(), &mut r)).unwrap();
+
+        assert_eq!(out["model"], "user-string-model");
+        assert_eq!(out["include"], body["include"]);
+        assert_eq!(out["prompt_cache_key"], "user-cache");
+        // Schema keywords & names stay intact even under a property named "description".
+        assert_eq!(out["tools"][0]["type"], "function");
+        assert_eq!(out["tools"][0]["function"]["name"], "run_shell_command");
+        assert_eq!(out["tools"][0]["function"]["parameters"]["type"], "object");
+        assert_eq!(out["tools"][0]["function"]["parameters"]["properties"]["path"]["type"], "string");
+        assert_eq!(out["tools"][0]["function"]["parameters"]["properties"]["description"]["type"], "string");
+        assert_eq!(out["tools"][0]["function"]["parameters"]["properties"]["example"]["type"], "string");
+        // Free-text description and object/array-valued example / examples inside schemas are redacted.
+        assert!(!out["tools"][0]["function"]["description"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert!(!out["tools"][0]["function"]["parameters"]["properties"]["path"]["description"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert!(!out["tools"][0]["function"]["parameters"]["properties"]["path"]["example"]["token"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert!(!out["tools"][0]["function"]["parameters"]["properties"]["path"]["examples"][0].as_str().unwrap().contains("MY_SECRET_99"));
+        assert!(!out["tools"][0]["function"]["parameters"]["properties"]["path"]["examples"][1]["nested"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert!(!out["tools"][0]["function"]["parameters"]["properties"]["description"]["description"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert!(!out["tools"][0]["function"]["parameters"]["properties"]["example"]["description"].as_str().unwrap().contains("MY_SECRET_99"));
+
+        assert_eq!(out["messages"][0]["role"], "user");
+        assert_eq!(out["messages"][0]["content"][0]["type"], "text");
+        assert!(!out["messages"][0]["content"][0]["text"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert_eq!(out["messages"][0]["content"][1]["image_url"]["url"], "data:image/png;base64,MY_SECRET_99");
+        assert_eq!(out["messages"][0]["content"][1]["image_url"]["detail"], "user");
+        // Non-binary data:text/plain with whitespace is NOT skipped as a binary image URI.
+        assert!(!out["messages"][0]["content"][2]["image_url"]["url"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert_eq!(out["messages"][0]["content"][3]["input_audio"]["data"], "MY_SECRET_99");
+        assert_eq!(out["messages"][1]["reasoning_details"][0]["data"], "MY_SECRET_99");
+        assert_eq!(out["messages"][1]["tool_calls"][0]["id"], "call_123");
+        assert_eq!(out["messages"][1]["tool_calls"][0]["type"], "function");
+        assert_eq!(out["messages"][1]["tool_calls"][0]["function"]["name"], "run_shell_command");
+        assert!(!out["messages"][1]["tool_calls"][0]["function"]["arguments"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert_eq!(out["messages"][2]["tool_call_id"], "call_123");
+        assert!(!out["messages"][2]["content"].as_str().unwrap().contains("MY_SECRET_99"));
+    }
+
+    #[test]
+    fn redact_body_preserves_multi_provider_envelopes_and_redacts_tool_payloads() {
+        let mut r = strict_custom_redactor();
+
+        // OpenAI Responses: nested additional_tools, configuration_update, input_image data URI, phase.
+        let responses = json!({
+            "model": "o3-string",
+            "input": [
+                { "type": "additional_tools", "role": "developer", "tools": [{ "type": "function", "name": "f", "parameters": { "type": "object", "properties": { "p": { "type": "string" } } } }] },
+                { "type": "configuration_update", "reasoning": { "effort": "medium" } },
+                {
+                    "type": "message",
+                    "role": "user",
+                    "phase": "commentary",
+                    "content": [
+                        { "type": "input_text", "text": "use MY_SECRET_99" },
+                        { "type": "input_image", "image_url": "data:image/png;base64,MY_SECRET_99" }
+                    ]
+                }
+            ]
+        });
+        let r_out: serde_json::Value =
+            serde_json::from_slice(&redact_body(&serde_json::to_vec(&responses).unwrap(), &mut r)).unwrap();
+        assert_eq!(r_out["input"][0]["tools"][0]["parameters"]["properties"]["p"]["type"], "string");
+        assert_eq!(r_out["input"][1]["reasoning"]["effort"], "medium");
+        assert_eq!(r_out["input"][2]["phase"], "commentary");
+        assert!(!r_out["input"][2]["content"][0]["text"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert_eq!(r_out["input"][2]["content"][1]["image_url"], "data:image/png;base64,MY_SECRET_99");
+
+        // Anthropic: output_config, tool_addition, thinking signature, base64 image, tool_use.input.
+        let anthropic = json!({
+            "model": "claude-string",
+            "output_config": { "effort": "high" },
+            "thinking": { "type": "enabled", "budget_tokens": 1024 },
+            "tools": [{ "name": "chat_search", "input_schema": { "type": "object", "properties": { "query": { "type": "string" } } } }],
+            "messages": [{
+                "role": "assistant",
+                "output_config": { "effort": "high" },
+                "content": [
+                    { "type": "thinking", "thinking": "saw MY_SECRET_99", "signature": "sig_opaque" },
+                    { "type": "redacted_thinking", "data": "MY_SECRET_99" },
+                    { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "MY_SECRET_99" } },
+                    { "type": "tool_addition", "tool": { "type": "tool_definition", "definition": { "name": "t", "input_schema": { "type": "object", "properties": { "q": { "type": "string" } } } } } },
+                    { "type": "tool_use", "id": "call_123", "name": "function", "input": { "type": "MY_SECRET_99", "name": "MY_SECRET_99" } }
+                ]
+            }]
+        });
+        let a_out: serde_json::Value =
+            serde_json::from_slice(&redact_body(&serde_json::to_vec(&anthropic).unwrap(), &mut r)).unwrap();
+        assert_eq!(a_out["output_config"]["effort"], "high");
+        assert_eq!(a_out["tools"][0]["input_schema"]["properties"]["query"]["type"], "string");
+        assert_eq!(a_out["messages"][0]["output_config"]["effort"], "high");
+        assert_eq!(a_out["messages"][0]["content"][0]["signature"], "sig_opaque");
+        assert!(!a_out["messages"][0]["content"][0]["thinking"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert_eq!(a_out["messages"][0]["content"][1]["data"], "MY_SECRET_99");
+        assert_eq!(a_out["messages"][0]["content"][2]["source"]["data"], "MY_SECRET_99");
+        assert_eq!(a_out["messages"][0]["content"][3]["tool"]["definition"]["input_schema"]["properties"]["q"]["type"], "string");
+        assert_eq!(a_out["messages"][0]["content"][4]["id"], "call_123");
+        assert_eq!(a_out["messages"][0]["content"][4]["name"], "function");
+        assert!(!a_out["messages"][0]["content"][4]["input"]["type"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert!(!a_out["messages"][0]["content"][4]["input"]["name"].as_str().unwrap().contains("MY_SECRET_99"));
+
+        // Google Gemini + Interactions: generation_config (with nested responseSchema), image.data, function_call.arguments object.
+        let google = json!({
+            "generation_config": {
+                "thinking_level": "high",
+                "stopSequences": ["string"],
+                "responseSchema": {
+                    "type": "object",
+                    "description": "Use MY_SECRET_99",
+                    "properties": { "out": { "type": "string", "example": { "k": "MY_SECRET_99" } } }
+                }
+            },
+            "tools": [{ "functionDeclarations": [{ "name": "memory_view", "parameters": { "type": "object", "properties": { "path": { "type": "string" } } } }] }],
+            "contents": [{
+                "role": "user",
+                "parts": [
+                    { "text": "check MY_SECRET_99", "thoughtSignature": "sig_opaque" },
+                    { "inlineData": { "mimeType": "image/png", "data": "MY_SECRET_99" } },
+                    { "type": "image", "mime_type": "image/png", "data": "MY_SECRET_99" },
+                    { "type": "function_call", "id": "call_123", "name": "function", "arguments": { "id": "MY_SECRET_99", "name": "MY_SECRET_99" } },
+                    { "functionCall": { "name": "function", "args": { "type": "MY_SECRET_99" } } },
+                    { "functionResponse": { "name": "function", "response": { "name": "MY_SECRET_99" } } }
+                ]
+            }]
+        });
+        let g_out: serde_json::Value =
+            serde_json::from_slice(&redact_body(&serde_json::to_vec(&google).unwrap(), &mut r)).unwrap();
+        assert_eq!(g_out["generation_config"]["thinking_level"], "high");
+        assert_eq!(g_out["generation_config"]["stopSequences"][0], "string");
+        assert_eq!(g_out["generation_config"]["responseSchema"]["type"], "object");
+        assert_eq!(g_out["generation_config"]["responseSchema"]["properties"]["out"]["type"], "string");
+        assert!(!g_out["generation_config"]["responseSchema"]["description"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert!(!g_out["generation_config"]["responseSchema"]["properties"]["out"]["example"]["k"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert_eq!(g_out["tools"][0]["functionDeclarations"][0]["parameters"]["properties"]["path"]["type"], "string");
+        assert_eq!(g_out["contents"][0]["parts"][0]["thoughtSignature"], "sig_opaque");
+        assert!(!g_out["contents"][0]["parts"][0]["text"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert_eq!(g_out["contents"][0]["parts"][1]["inlineData"]["data"], "MY_SECRET_99");
+        assert_eq!(g_out["contents"][0]["parts"][2]["data"], "MY_SECRET_99");
+        assert_eq!(g_out["contents"][0]["parts"][3]["id"], "call_123");
+        assert!(!g_out["contents"][0]["parts"][3]["arguments"]["id"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert!(!g_out["contents"][0]["parts"][3]["arguments"]["name"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert!(!g_out["contents"][0]["parts"][4]["functionCall"]["args"]["type"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert!(!g_out["contents"][0]["parts"][5]["functionResponse"]["response"]["name"].as_str().unwrap().contains("MY_SECRET_99"));
+
+        // AWS Bedrock: toolConfig, toolUse.input, toolResult.json, redactedContent, image.source.bytes.
+        let bedrock = json!({
+            "inferenceConfig": { "stopSequences": ["string"] },
+            "toolConfig": {
+                "tools": [{ "toolSpec": { "name": "t", "description": "secret MY_SECRET_99", "inputSchema": { "json": { "type": "object", "properties": { "k": { "type": "string" } } } } } }]
+            },
+            "messages": [{
+                "role": "assistant",
+                "content": [
+                    { "reasoningContent": { "redactedContent": "MY_SECRET_99" } },
+                    { "image": { "format": "png", "source": { "bytes": "MY_SECRET_99" } } },
+                    { "toolUse": { "toolUseId": "call_123", "name": "function", "input": { "id": "MY_SECRET_99" } } },
+                    { "toolResult": { "toolUseId": "call_123", "status": "user", "content": [{ "json": { "type": "MY_SECRET_99" } }] } }
+                ]
+            }]
+        });
+        let b_out: serde_json::Value =
+            serde_json::from_slice(&redact_body(&serde_json::to_vec(&bedrock).unwrap(), &mut r)).unwrap();
+        assert_eq!(b_out["inferenceConfig"]["stopSequences"][0], "string");
+        assert!(!b_out["toolConfig"]["tools"][0]["toolSpec"]["description"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert_eq!(b_out["toolConfig"]["tools"][0]["toolSpec"]["inputSchema"]["json"]["properties"]["k"]["type"], "string");
+        assert_eq!(b_out["messages"][0]["content"][0]["reasoningContent"]["redactedContent"], "MY_SECRET_99");
+        assert_eq!(b_out["messages"][0]["content"][1]["image"]["source"]["bytes"], "MY_SECRET_99");
+        assert_eq!(b_out["messages"][0]["content"][2]["toolUse"]["toolUseId"], "call_123");
+        assert!(!b_out["messages"][0]["content"][2]["toolUse"]["input"]["id"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert_eq!(b_out["messages"][0]["content"][3]["toolResult"]["status"], "user");
+        assert!(!b_out["messages"][0]["content"][3]["toolResult"]["content"][0]["json"]["type"].as_str().unwrap().contains("MY_SECRET_99"));
+
+        // pi-messages & Mistral: context.tools, toolsAdded/Removed, thinkingSignature, prompt_mode.
+        let pi = json!({
+            "prompt_mode": "high",
+            "options": { "reasoning": "medium" },
+            "context": {
+                "tools": [{ "name": "t", "parameters": { "type": "object", "properties": { "a": { "type": "string" } } } }],
+                "messages": [{
+                    "role": "assistant",
+                    "toolsAdded": [{ "name": "t2", "parameters": { "type": "object", "properties": { "b": { "type": "string" } } } }],
+                    "toolsRemoved": ["string"],
+                    "content": [
+                        { "type": "thinking", "thinking": "MY_SECRET_99", "thinkingSignature": "sig_opaque" },
+                        { "type": "toolCall", "id": "call_123", "name": "function", "arguments": { "name": "MY_SECRET_99" } }
+                    ]
+                }]
+            }
+        });
+        let p_out: serde_json::Value =
+            serde_json::from_slice(&redact_body(&serde_json::to_vec(&pi).unwrap(), &mut r)).unwrap();
+        assert_eq!(p_out["prompt_mode"], "high");
+        assert_eq!(p_out["options"]["reasoning"], "medium");
+        assert_eq!(p_out["context"]["tools"][0]["parameters"]["properties"]["a"]["type"], "string");
+        assert_eq!(p_out["context"]["messages"][0]["toolsAdded"][0]["parameters"]["properties"]["b"]["type"], "string");
+        assert_eq!(p_out["context"]["messages"][0]["toolsRemoved"][0], "string");
+        assert_eq!(p_out["context"]["messages"][0]["content"][0]["thinkingSignature"], "sig_opaque");
+        assert!(!p_out["context"]["messages"][0]["content"][0]["thinking"].as_str().unwrap().contains("MY_SECRET_99"));
+        assert!(!p_out["context"]["messages"][0]["content"][1]["arguments"]["name"].as_str().unwrap().contains("MY_SECRET_99"));
+    }
 }
