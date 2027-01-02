@@ -533,9 +533,12 @@ const BUILTIN: &[BuiltinDef] = &[
     // key here: `PWD=/home/…` is in every environment dump.
     // Quoted branches allow spaces/tabs (passphrases), keep escaped quotes
     // (`\"`, `\'`) atomic, and allow the opposite quote character inside the value.
+    // The closing quote may be missing: a screen cuts a long line, a program's
+    // output is cut, a value goes on in the next line. What is there is secret
+    // all the same.
     BuiltinDef {
         kind: "secret",
-        pattern: r#"(?i)(?:^|[^A-Za-z0-9])(?:password|passwd|secret|token|api[_\-]?key|access[_\-]?key|private[_\-]?key|client[_\-]?secret|auth[_\-]?token|bearer)\b["']?\s*[:=]\s*(?:"((?:\\[^\r\n]|[^"\\\r\n]){6,})"|'((?:\\[^\r\n]|[^'\\\r\n]){6,})'|([^\s'",;]{6,}))"#,
+        pattern: r#"(?i)(?:^|[^A-Za-z0-9])(?:password|passwd|secret|token|api[_\-]?key|access[_\-]?key|private[_\-]?key|client[_\-]?secret|auth[_\-]?token|bearer)\b["']?\s*[:=]\s*(?:"((?:\\[^\r\n]|[^"\\\r\n]){6,})"?|'((?:\\[^\r\n]|[^'\\\r\n]){6,})'?|([^\s'",;]{6,}))"#,
         group: CaptureGroup::FirstOf(&[1, 2, 3]),
         filter_non_secrets: true,
     },
@@ -1000,6 +1003,24 @@ mod tests {
         assert!(out.starts_with("postgres://app:__SBM_URL_PASSWORD_1_"), "{out}");
         assert!(out.ends_with("@db:5432/main"), "{out}");
         assert!(!out.contains("hunter2"), "{out}");
+    }
+
+    #[test]
+    fn a_quoted_secret_cut_before_its_closing_quote_is_hidden() {
+        let mut r = redactor();
+        for text in [
+            "password=\"hunter2passlong",
+            "API_KEY='hunter2 pass long",
+            "token: \"hunter2passlong\nnext line",
+            "{\"client_secret\": \"hunter2-\\\"-passlong",
+        ] {
+            let out = r.redact(text);
+            assert!(!out.contains("hunter2"), "{text} -> {out}");
+            assert!(!out.contains("long"), "{text} -> {out}");
+        }
+        // The closing quote stays where there is one, and so does what follows.
+        let out = r.redact("password=\"hunter2passlong\" user=\"app\"");
+        assert!(out.ends_with("\" user=\"app\""), "{out}");
     }
 
     #[test]
