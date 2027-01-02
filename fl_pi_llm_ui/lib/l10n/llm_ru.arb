@@ -149,5 +149,10 @@
   "permHardDeny": "Жёсткий запрет",
   "permBuiltIn": "Встроенные правила",
   "permShowDefaults": "Встроенные правила ({n})",
-  "discardUnsaved": "Отменить несохранённые изменения?"
+  "discardUnsaved": "Отменить несохранённые изменения?",
+  "voiceInput": "Голосовой ввод",
+  "voiceModels": "Голосовые модели",
+  "voiceMirror": "Зеркало моделей",
+  "voicePermissionDenied": "Доступ к микрофону запрещён",
+  "voiceInstalled": "Установлено"
 }

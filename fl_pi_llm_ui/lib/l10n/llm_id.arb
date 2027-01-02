@@ -149,5 +149,10 @@
   "permHardDeny": "Tolak keras",
   "permBuiltIn": "Aturan bawaan",
   "permShowDefaults": "Aturan bawaan ({n})",
-  "discardUnsaved": "Buang perubahan yang belum disimpan?"
+  "discardUnsaved": "Buang perubahan yang belum disimpan?",
+  "voiceInput": "Input suara",
+  "voiceModels": "Model suara",
+  "voiceMirror": "Mirror model",
+  "voicePermissionDenied": "Izin mikrofon ditolak",
+  "voiceInstalled": "Terpasang"
 }

@@ -574,4 +574,19 @@ class LlmLocalizationsKo extends LlmLocalizations {
 
   @override
   String get redactAddAllow => 'Never replace a value';
+
+  @override
+  String get voiceInput => '음성 입력';
+
+  @override
+  String get voiceModels => '음성 모델';
+
+  @override
+  String get voiceMirror => '모델 미러';
+
+  @override
+  String get voicePermissionDenied => '마이크 권한이 거부되었습니다';
+
+  @override
+  String get voiceInstalled => '설치됨';
 }

@@ -4,6 +4,7 @@
 
 use std::sync::OnceLock;
 
+pub mod asr;
 pub mod mcp;
 pub mod memory;
 pub mod permissions;

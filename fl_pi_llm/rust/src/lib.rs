@@ -3,6 +3,8 @@
 
 #[cfg(feature = "frb")]
 pub mod api;
+#[cfg(feature = "asr")]
+pub mod asr;
 pub mod db;
 pub mod engine;
 pub mod mcp;

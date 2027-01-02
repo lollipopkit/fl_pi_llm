@@ -42,6 +42,7 @@ dependencies:
   crypto: ^3.0.8
   logging: ^1.2.0
   path_provider: ^2.1.4
+  record: ^7.2.0
 
 dev_dependencies:
   flutter_test:
@@ -58,3 +59,11 @@ dev_dependencies:
 
 flutter:
   generate: true
+  plugin:
+    platforms:
+      ios:
+        pluginClass: FlPiLlmUiPlugin
+        sharedDarwinSource: true
+      macos:
+        pluginClass: FlPiLlmUiPlugin
+        sharedDarwinSource: true

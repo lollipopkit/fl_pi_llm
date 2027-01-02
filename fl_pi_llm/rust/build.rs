@@ -16,6 +16,7 @@ const BUNDLE: &str = "js/fl_pi_llm.js";
 
 fn main() {
     sqlite();
+    miniaudio_linux();
     println!("cargo:rerun-if-changed={BUNDLE}");
     // Room for Flutter to rewrite the dylib's install name to where it copies
     // it: the linker leaves only what the build-time path needs, and
@@ -84,4 +85,29 @@ fn sqlite() {
     // Android, where SQLite finds no temporary directory, always so.
     build.define("SQLITE_TEMP_STORE", if android { "3" } else { "2" });
     build.warnings(false).compile("sqlite3mc");
+}
+
+/// Compiles miniaudio's Linux capture shim (PulseAudio + ALSA loaded via dlopen
+/// at runtime so builds need no `libasound2-dev` and binaries need no external
+/// `parecord`/`ffmpeg` tools).
+fn miniaudio_linux() {
+    if std::env::var_os("CARGO_FEATURE_ASR").is_none() {
+        return;
+    }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
+        return;
+    }
+    let dir = PathBuf::from("third_party/miniaudio");
+    let src = dir.join("asr_capture_linux.c");
+    let hdr = dir.join("miniaudio.h");
+    println!("cargo:rerun-if-changed={}", src.display());
+    println!("cargo:rerun-if-changed={}", hdr.display());
+    cc::Build::new()
+        .file(&src)
+        .include(&dir)
+        .warnings(false)
+        .compile("asr_capture_linux");
+    println!("cargo:rustc-link-lib=dl");
+    println!("cargo:rustc-link-lib=pthread");
+    println!("cargo:rustc-link-lib=m");
 }

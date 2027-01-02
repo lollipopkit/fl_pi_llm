@@ -149,5 +149,10 @@
   "permHardDeny": "رد قطعی",
   "permBuiltIn": "قواعد داخلی",
   "permShowDefaults": "قواعد داخلی ({n})",
-  "discardUnsaved": "تغییرات ذخیره‌نشده کنار گذاشته شود؟"
+  "discardUnsaved": "تغییرات ذخیره‌نشده کنار گذاشته شود؟",
+  "voiceInput": "ورودی صوتی",
+  "voiceModels": "مدل‌های گفتار",
+  "voiceMirror": "آینه مدل‌ها",
+  "voicePermissionDenied": "دسترسی به میکروفون رد شد",
+  "voiceInstalled": "نصب‌شده"
 }

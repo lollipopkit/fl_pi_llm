@@ -581,4 +581,19 @@ class LlmLocalizationsFa extends LlmLocalizations {
 
   @override
   String get redactAddAllow => 'Never replace a value';
+
+  @override
+  String get voiceInput => 'ورودی صوتی';
+
+  @override
+  String get voiceModels => 'مدل‌های گفتار';
+
+  @override
+  String get voiceMirror => 'آینه مدل‌ها';
+
+  @override
+  String get voicePermissionDenied => 'دسترسی به میکروفون رد شد';
+
+  @override
+  String get voiceInstalled => 'نصب‌شده';
 }

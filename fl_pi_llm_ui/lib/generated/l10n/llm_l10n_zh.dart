@@ -545,6 +545,21 @@ class LlmLocalizationsZh extends LlmLocalizations {
 
   @override
   String get redactAddAllow => '添加例外值';
+
+  @override
+  String get voiceInput => '语音输入';
+
+  @override
+  String get voiceModels => '语音模型';
+
+  @override
+  String get voiceMirror => '模型镜像';
+
+  @override
+  String get voicePermissionDenied => '未获得麦克风权限';
+
+  @override
+  String get voiceInstalled => '已下载';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -1048,4 +1063,19 @@ class LlmLocalizationsZhTw extends LlmLocalizationsZh {
 
   @override
   String get discardUnsaved => '放棄未儲存的修改？';
+
+  @override
+  String get voiceInput => '語音輸入';
+
+  @override
+  String get voiceModels => '語音模型';
+
+  @override
+  String get voiceMirror => '模型鏡像';
+
+  @override
+  String get voicePermissionDenied => '未取得麥克風權限';
+
+  @override
+  String get voiceInstalled => '已下載';
 }

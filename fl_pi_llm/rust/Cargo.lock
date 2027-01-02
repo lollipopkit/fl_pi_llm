@@ -374,6 +374,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlite3mc-src",
+ "tinyasr",
  "tokio",
  "yaml-rust2",
 ]
@@ -1429,6 +1430,10 @@ checksum = "d050e60b33d41c19108b32cea32164033a9013fe3b46cbd4457559bfbf77afaa"
 dependencies = [
  "num_cpus",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

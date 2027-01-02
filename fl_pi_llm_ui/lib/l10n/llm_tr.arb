@@ -149,5 +149,10 @@
   "permHardDeny": "Kesin ret",
   "permBuiltIn": "Yerleşik kurallar",
   "permShowDefaults": "Yerleşik kurallar ({n})",
-  "discardUnsaved": "Kaydedilmemiş değişiklikler atılsın mı?"
+  "discardUnsaved": "Kaydedilmemiş değişiklikler atılsın mı?",
+  "voiceInput": "Sesli giriş",
+  "voiceModels": "Ses modelleri",
+  "voiceMirror": "Model yansısı",
+  "voicePermissionDenied": "Mikrofon izni reddedildi",
+  "voiceInstalled": "Yüklendi"
 }

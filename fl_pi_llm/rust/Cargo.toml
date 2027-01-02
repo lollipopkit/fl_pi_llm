@@ -18,7 +18,9 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 [features]
 default = ["frb"]
 # The bridge to Dart (`api`), what the Flutter package builds.
-frb = ["dep:flutter_rust_bridge", "dep:anyhow"]
+frb = ["dep:flutter_rust_bridge", "dep:anyhow", "asr"]
+# On-device speech recognition (`tinyasr`) and Linux native capture (`miniaudio`).
+asr = ["dep:tinyasr"]
 # A Rust host (`host`): what a Rust program runs pi with, without Dart.
 host = ["dep:tokio"]
 # `host::ReqwestFetch`, HTTP for the Rust host.
@@ -48,6 +50,8 @@ tokio = { version = "1", features = ["sync", "rt", "fs", "io-util", "macros", "t
 reqwest = { version = "0.13", default-features = false, optional = true }
 # SKILL.md front matter (`skills`).
 yaml-rust2 = "0.10"
+# Vendored pure-Rust INT4 speech recognition (dkaraush/tinyasr, GPL-3.0-or-later).
+tinyasr = { path = "third_party/tinyasr", optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["sync", "rt", "rt-multi-thread", "fs", "io-util", "macros", "time"] }

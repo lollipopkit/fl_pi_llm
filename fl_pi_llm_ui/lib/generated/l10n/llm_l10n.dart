@@ -1101,6 +1101,36 @@ abstract class LlmLocalizations {
   /// In en, this message translates to:
   /// **'Never replace a value'**
   String get redactAddAllow;
+
+  /// No description provided for @voiceInput.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice input'**
+  String get voiceInput;
+
+  /// No description provided for @voiceModels.
+  ///
+  /// In en, this message translates to:
+  /// **'Speech models'**
+  String get voiceModels;
+
+  /// No description provided for @voiceMirror.
+  ///
+  /// In en, this message translates to:
+  /// **'Model mirror'**
+  String get voiceMirror;
+
+  /// No description provided for @voicePermissionDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Microphone permission denied'**
+  String get voicePermissionDenied;
+
+  /// No description provided for @voiceInstalled.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed'**
+  String get voiceInstalled;
 }
 
 class _LlmLocalizationsDelegate

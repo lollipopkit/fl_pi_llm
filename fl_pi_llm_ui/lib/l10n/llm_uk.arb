@@ -149,5 +149,10 @@
   "permHardDeny": "Жорстка заборона",
   "permBuiltIn": "Вбудовані правила",
   "permShowDefaults": "Вбудовані правила ({n})",
-  "discardUnsaved": "Скасувати незбережені зміни?"
+  "discardUnsaved": "Скасувати незбережені зміни?",
+  "voiceInput": "Голосовий ввід",
+  "voiceModels": "Голосові моделі",
+  "voiceMirror": "Дзеркало моделей",
+  "voicePermissionDenied": "Доступ до мікрофона заборонено",
+  "voiceInstalled": "Встановлено"
 }

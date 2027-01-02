@@ -577,4 +577,19 @@ class LlmLocalizationsPt extends LlmLocalizations {
 
   @override
   String get redactAddAllow => 'Never replace a value';
+
+  @override
+  String get voiceInput => 'Entrada de voz';
+
+  @override
+  String get voiceModels => 'Modelos de voz';
+
+  @override
+  String get voiceMirror => 'Espelho de modelos';
+
+  @override
+  String get voicePermissionDenied => 'Permissão de microfone negada';
+
+  @override
+  String get voiceInstalled => 'Instalado';
 }

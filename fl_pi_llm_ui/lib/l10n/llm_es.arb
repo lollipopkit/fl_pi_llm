@@ -149,5 +149,10 @@
   "permHardDeny": "Denegación estricta",
   "permBuiltIn": "Reglas integradas",
   "permShowDefaults": "Reglas integradas ({n})",
-  "discardUnsaved": "¿Descartar los cambios sin guardar?"
+  "discardUnsaved": "¿Descartar los cambios sin guardar?",
+  "voiceInput": "Entrada de voz",
+  "voiceModels": "Modelos de voz",
+  "voiceMirror": "Espejo de modelos",
+  "voicePermissionDenied": "Permiso de micrófono denegado",
+  "voiceInstalled": "Instalado"
 }

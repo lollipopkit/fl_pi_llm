@@ -266,13 +266,21 @@
   "otherAnswer": "Other",
   "otherAnswerHint": "Your own answer",
   "commandRiskReadOnly": "Read-only",
-  "@commandRiskReadOnly": {"description": "A badge on a shell command awaiting approval: what its shape shows it does."},
+  "@commandRiskReadOnly": {
+    "description": "A badge on a shell command awaiting approval: what its shape shows it does."
+  },
   "commandRiskUnknown": "Unclassified",
-  "@commandRiskUnknown": {"description": "A badge on a shell command awaiting approval: what its shape shows it does."},
+  "@commandRiskUnknown": {
+    "description": "A badge on a shell command awaiting approval: what its shape shows it does."
+  },
   "commandRiskCaution": "Changes system",
-  "@commandRiskCaution": {"description": "A badge on a shell command awaiting approval: what its shape shows it does."},
+  "@commandRiskCaution": {
+    "description": "A badge on a shell command awaiting approval: what its shape shows it does."
+  },
   "commandRiskDestructive": "High risk",
-  "@commandRiskDestructive": {"description": "A badge on a shell command awaiting approval: what its shape shows it does."},
+  "@commandRiskDestructive": {
+    "description": "A badge on a shell command awaiting approval: what its shape shows it does."
+  },
   "permMode": "Permission mode",
   "permModeAuto": "Auto",
   "permModeManual": "Manual",
@@ -327,5 +335,10 @@
     "description": "Redaction settings: the overall switch; off sends what is written as it is."
   },
   "redactAddRule": "Add a rule",
-  "redactAddAllow": "Never replace a value"
+  "redactAddAllow": "Never replace a value",
+  "voiceInput": "Voice input",
+  "voiceModels": "Speech models",
+  "voiceMirror": "Model mirror",
+  "voicePermissionDenied": "Microphone permission denied",
+  "voiceInstalled": "Installed"
 }

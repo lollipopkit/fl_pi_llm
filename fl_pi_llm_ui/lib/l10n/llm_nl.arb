@@ -149,5 +149,10 @@
   "permHardDeny": "Harde weigering",
   "permBuiltIn": "Ingebouwde regels",
   "permShowDefaults": "Ingebouwde regels ({n})",
-  "discardUnsaved": "Niet-opgeslagen wijzigingen verwerpen?"
+  "discardUnsaved": "Niet-opgeslagen wijzigingen verwerpen?",
+  "voiceInput": "Spraakinvoer",
+  "voiceModels": "Spraakmodellen",
+  "voiceMirror": "Modelmirror",
+  "voicePermissionDenied": "Microfoonmachtiging geweigerd",
+  "voiceInstalled": "Geïnstalleerd"
 }

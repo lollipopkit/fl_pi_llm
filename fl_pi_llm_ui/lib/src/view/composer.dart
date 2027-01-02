@@ -5,6 +5,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm/fl_pi_llm.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:fl_pi_llm_ui/src/asr/dictation.dart';
 import 'package:fl_pi_llm_ui/src/core/chats.dart';
 import 'package:fl_pi_llm_ui/src/core/composer_draft.dart';
 import 'package:fl_pi_llm_ui/src/core/user_input.dart';
@@ -14,6 +15,7 @@ import 'package:fl_pi_llm_ui/src/store/stores.dart';
 import 'package:fl_pi_llm_ui/src/view/model_picker.dart';
 import 'package:fl_pi_llm_ui/src/view/menu.dart';
 import 'package:fl_pi_llm_ui/src/view/mode_chip.dart';
+import 'package:fl_pi_llm_ui/src/view/voice_button.dart';
 import 'package:image_picker/image_picker.dart';
 
 /// Where a message is written: text, attachments, the model, thinking, tools
@@ -59,6 +61,9 @@ class _ComposerState extends State<Composer> {
 
   /// What is attached to the message that makes the chat is being looked at.
   var _checking = false;
+
+  /// Guard against re-entrant send while flushing active voice dictation.
+  var _stoppingVoice = false;
 
   /// Guard against re-entrant persistence while loading from [ComposerDraft].
   var _loadingDraft = false;
@@ -125,6 +130,7 @@ class _ComposerState extends State<Composer> {
     final oldKey = ComposerDraft.keyOf(oldWidget.chatId, scope: oldWidget.scope);
     final newKey = _draftKey;
     if (oldKey != newKey) {
+      VoiceDictation.detach(_text);
       ComposerDraft.removeListener(oldKey, _loadDraftFromStore);
       ComposerDraft.writeByKey(
         oldKey,
@@ -138,6 +144,7 @@ class _ComposerState extends State<Composer> {
 
   @override
   void dispose() {
+    VoiceDictation.detach(_text);
     ComposerDraft.removeListener(_draftKey, _loadDraftFromStore);
     _text.removeListener(_syncDraft);
     _files.removeListener(_syncDraft);
@@ -191,6 +198,17 @@ class _ComposerState extends State<Composer> {
   }
 
   Future<void> _send() async {
+    if (!mounted || _stoppingVoice) return;
+    if (VoiceDictation.state.value.isActiveFor(_text)) {
+      final beforeKey = _draftKey;
+      _stoppingVoice = true;
+      try {
+        await VoiceDictation.stop();
+      } finally {
+        _stoppingVoice = false;
+      }
+      if (!mounted || _draftKey != beforeKey) return;
+    }
     // With a form waiting, a message is the answer instead of it: the form is
     // cancelled, and what was written goes to the model with that.
     if (_pendingInput != null) {
@@ -345,6 +363,7 @@ class ComposerBox extends StatelessWidget {
     this.top,
     this.actions = const [],
     this.enabled = true,
+    this.voice = true,
   });
 
   final TextEditingController controller;
@@ -355,6 +374,9 @@ class ComposerBox extends StatelessWidget {
   final List<Widget> actions;
   final Widget button;
   final bool enabled;
+  final bool voice;
+
+  void _submit() => onSubmit();
 
   KeyEventResult _onKey(FocusNode _, KeyEvent e) {
     if (e is! KeyDownEvent) return KeyEventResult.ignored;
@@ -362,7 +384,7 @@ class ComposerBox extends StatelessWidget {
       return KeyEventResult.ignored;
     }
     if (HardwareKeyboard.instance.isShiftPressed || controller.value.composing.isValid) return KeyEventResult.ignored;
-    onSubmit();
+    _submit();
     return KeyEventResult.handled;
   }
 
@@ -393,7 +415,7 @@ class ComposerBox extends StatelessWidget {
                   maxLines: 8,
                   style: const TextStyle(fontSize: 14, height: 20 / 14),
                   textInputAction: isDesktop ? TextInputAction.newline : TextInputAction.send,
-                  onSubmitted: isDesktop ? null : (_) => onSubmit(),
+                  onSubmitted: isDesktop ? null : (_) => _submit(),
                   // Flutter's default only does this for a mouse; on a phone the
                   // keyboard stayed up over the chat, the history and the rest.
                   onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
@@ -411,6 +433,10 @@ class ComposerBox extends StatelessWidget {
                   // space with it, and what the chip leaves of its half would
                   // end up after the button.
                   Expanded(child: Row(children: actions.joinWith(const SizedBox(width: 1)))),
+                  if (voice) ...[
+                    VoiceButton(controller: controller, enabled: enabled),
+                    const SizedBox(width: 4),
+                  ],
                   button,
                 ],
               ),

@@ -577,4 +577,19 @@ class LlmLocalizationsNl extends LlmLocalizations {
 
   @override
   String get redactAddAllow => 'Never replace a value';
+
+  @override
+  String get voiceInput => 'Spraakinvoer';
+
+  @override
+  String get voiceModels => 'Spraakmodellen';
+
+  @override
+  String get voiceMirror => 'Modelmirror';
+
+  @override
+  String get voicePermissionDenied => 'Microfoonmachtiging geweigerd';
+
+  @override
+  String get voiceInstalled => 'Geïnstalleerd';
 }
