@@ -269,7 +269,10 @@ abstract final class Skills {
       'lock': s.toJson(),
       'files': {
         for (final f in base.listSync(recursive: true))
-          if (f is File) f.path.substring(base.path.length + 1): base64Encode(f.readAsBytesSync()),
+          if (f is File)
+            // `/` on every system: what reads it may be on another.
+            f.path.substring(base.path.length + 1).replaceAll(Platform.pathSeparator, '/'):
+                base64Encode(f.readAsBytesSync()),
       },
     };
   }
@@ -290,7 +293,9 @@ abstract final class Skills {
     }
     final files = {
       for (final MapEntry(:key, :value) in (data['files'] as Map).cast<String, String>().entries)
-        key: base64Decode(value),
+        // TODO: drop once no skill sent by a Windows build from before the
+        // paths were sent with `/` can come in.
+        key.replaceAll(r'\', '/'): base64Decode(value),
     };
     if (files.length > maxSkillFiles || files.values.fold<int>(0, (a, b) => a + b.length) > maxSkillBytes) {
       throw StateError('$dir is larger than a skill may be');
