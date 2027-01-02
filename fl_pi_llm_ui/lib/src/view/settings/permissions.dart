@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm/fl_pi_llm.dart';
+import 'package:fl_pi_llm_ui/src/core/llm.dart';
 import 'package:fl_pi_llm_ui/src/core/permissions.dart';
 import 'package:fl_pi_llm_ui/src/res/l10n.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,14 +20,19 @@ abstract class PermissionsSource {
   void dispose() {}
 }
 
-/// This app's own, for its chats ([LlmApprovals]).
+/// This app's own, for its chats ([LlmApprovals]). The rules it edits are
+/// Rust's, so the library is loaded before they are read or stored: a settings
+/// page may be the first to need it, before any chat has started the runtime.
 final class LocalPermissionsSource extends PermissionsSource {
   @override
-  Future<LlmPermissionsView> load() async =>
-      LlmPermissionsView(permissions: LlmApprovals.stored, defaults: LlmApprovals.defaults);
+  Future<LlmPermissionsView> load() async {
+    await Llm.ensureLoaded();
+    return LlmPermissionsView(permissions: LlmApprovals.stored, defaults: LlmApprovals.defaults);
+  }
 
   @override
   Future<LlmPermissionsView> save(LlmPermissions p) async {
+    await Llm.ensureLoaded();
     LlmApprovals.store(p);
     return load();
   }

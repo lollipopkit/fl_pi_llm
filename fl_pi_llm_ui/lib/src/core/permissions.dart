@@ -13,7 +13,8 @@ abstract final class LlmApprovals {
   /// What the settings hold.
   static LlmPermissions get stored => LlmPermissions.fromJson(LlmStores.tool.permissions.get());
 
-  /// Stores [p]; throws what is wrong with it.
+  /// Stores [p]; throws what is wrong with it. Needs the library loaded
+  /// ([Llm.ensureLoaded]).
   static void store(LlmPermissions p) {
     if (LlmPermissionRules.check(p) case final reason?) throw Exception(reason);
     LlmStores.tool.permissions.set(p.toJson());
@@ -22,7 +23,8 @@ abstract final class LlmApprovals {
   /// The mode chats run in, picked under the message box.
   static void pickMode(LlmPermissionMode mode) => store(stored.copyWith(defaultMode: mode));
 
-  /// The built-in auto mode lists for this app.
+  /// The built-in auto mode lists for this app. Needs the library loaded
+  /// ([Llm.ensureLoaded]).
   static Map<LlmAutoRuleKind, List<String>> get defaults => LlmPermissionRules.defaults(LlmUi.permissionEnvironment());
 
   /// Whether [call] of [tool] runs, is refused, or is asked about — and then
